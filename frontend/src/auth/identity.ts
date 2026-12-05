@@ -3,7 +3,7 @@ import { Environment, User } from '@apps-in-toss/web-framework';
 /**
  * 앱인토스 사용자 식별키 획득 (공통 06 §1 1단계).
  *
- * 설치된 @apps-in-toss/web-framework 3.0.3 의 타입 정의를 직접 확인하고 구현했다.
+ * 이 어댑터가 사용하는 SDK 도메인 API:
  *
  *   User.getAnonymousKey: (() => Promise<{ hash: string; type: 'HASH' }>) & {
  *     isSupported: () => boolean;

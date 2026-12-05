@@ -75,14 +75,15 @@ jobs:
       - name: Install (lockfile 고정)
         run: pnpm install --frozen-lockfile
 
-      - name: SDK major 버전 확인
+      - name: 콘솔 지원 SDK 및 빌드 도구 버전 확인
         run: |
-          version=$(node -p "require('./frontend/package.json').dependencies['@apps-in-toss/web-framework']")
-          echo "web-framework=$version"
-          case "$version" in
-            3.*) echo "SDK major 3 확인" ;;
-            *) echo "::error::@apps-in-toss/web-framework 는 major 3 으로 고정해야 합니다 (현재: $version)"; exit 1 ;;
-          esac
+          node --input-type=commonjs <<'NODE'
+          const { dependencies, devDependencies } = require('./frontend/package.json');
+          const sdk = dependencies['@apps-in-toss/web-framework'];
+          if (!/^3\.[1-9]\d*\.\d+$/.test(sdk) || sdk !== devDependencies['@apps-in-toss/devtools']) {
+            throw new Error('SDK와 devtools는 3.1.0 이상의 동일한 안정 3.x 버전으로 고정해야 합니다.');
+          }
+          NODE
 
       - name: Build
         run: pnpm build

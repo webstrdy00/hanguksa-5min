@@ -3,7 +3,7 @@ import { Analytics } from '@apps-in-toss/web-framework';
 /**
  * Analytics 이벤트 계약 (공통 03 §1, 08 §6).
  *
- * 설치된 SDK 3.0.3 의 실제 시그니처:
+ * 이벤트 전송에 사용하는 SDK 도메인 API:
  *   Analytics.log({ log_name, log_type, params })
  *   Analytics.screen/impression/click({ log_name, ...params })
  *

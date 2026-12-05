@@ -4,7 +4,7 @@ import { request } from '../api/client.ts';
 /**
  * 알림 동의 (공통 01 §4, 공통 04 §1, 07 §7).
  *
- * 설치된 SDK 3.0.3 의 실제 시그니처를 확인하고 구현했다:
+ * 이 어댑터가 사용하는 SDK 도메인 API:
  *
  *   Notification.requestAgreement: ((params: {
  *     options: { templateCode: string };
