@@ -65,6 +65,7 @@
 
 ## 개발 검증
 
+- Node.js는 `.node-version`에 지정된 버전, pnpm은 루트 `package.json`의 `packageManager` 버전을 사용합니다. 설치는 `pnpm install --frozen-lockfile`로 검증합니다.
 - `pnpm test`: 공개 코드 단위 테스트. 비공개 문항 파일 없이 실행합니다.
 - `pnpm test:db`: 격리된 PostgreSQL에서 API·revision·동시성을 검증합니다.
   운영 문항 대신 MOCK 테스트 문항을 사용하며, 운영 DB에서는 실행하지 않습니다.

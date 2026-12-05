@@ -7,7 +7,8 @@
 #  - 이미지에 인증서와 secret 을 굽지 않는다. 런타임 주입만 허용한다.
 
 # ---------- build ----------
-FROM node:24-alpine AS build
+ARG NODE_IMAGE=node:24.23.0-alpine
+FROM ${NODE_IMAGE} AS build
 WORKDIR /app
 
 RUN corepack enable
@@ -21,10 +22,10 @@ COPY backend/ backend/
 RUN pnpm --filter @hanguksa/backend build
 
 # 운영 의존성만 남긴다.
-RUN pnpm install --frozen-lockfile --prod --filter @hanguksa/backend...
+RUN CI=true pnpm install --frozen-lockfile --prod --filter @hanguksa/backend...
 
 # ---------- runtime ----------
-FROM node:24-alpine AS runtime
+FROM ${NODE_IMAGE} AS runtime
 WORKDIR /app
 
 # 마이그레이션은 TypeScript 소스를 직접 실행한다(Node 24 네이티브 TS).
