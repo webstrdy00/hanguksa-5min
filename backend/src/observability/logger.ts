@@ -1,5 +1,5 @@
 import { pino, type Logger, type LoggerOptions } from 'pino';
-import { env, isProduction } from '../config/env.ts';
+import { env } from '../config/env.ts';
 
 /**
  * 로깅 계약.
@@ -60,8 +60,10 @@ const baseOptions: LoggerOptions = {
   timestamp: pino.stdTimeFunctions.isoTime,
 };
 
+// pino-pretty 는 devDependency 라 운영 이미지에 없다. staging 도 운영 이미지로 뜨므로
+// 사람이 읽는 출력은 로컬 개발(APP_ENV=dev)에서만 쓰고 나머지는 JSON 로그로 남긴다.
 export const logger: Logger = pino(
-  isProduction || env.NODE_ENV === 'test'
+  env.APP_ENV !== 'dev' || env.NODE_ENV === 'test'
     ? baseOptions
     : {
         ...baseOptions,
