@@ -1,5 +1,6 @@
 import process from 'node:process';
 import { z } from 'zod';
+import { parseProxyCidrs } from '../http/trust-proxy.ts';
 
 /**
  * 환경변수 계약.
@@ -105,6 +106,18 @@ const envSchema = z.object({
   ADMIN_TOKEN_TTL_SECONDS: z.coerce.number().int().min(300).max(86_400).default(43_200),
   /** 설정하면 해당 IP 에서만 관리자 API 를 허용한다 (쉼표 구분). */
   ADMIN_IP_ALLOWLIST: z.string().optional(),
+
+  // -------------------------------------------------------------------------
+  // 프록시 신뢰 (request.ip 판정). 클라이언트가 쓴 X-Forwarded-For 를 믿지 않는다.
+  // -------------------------------------------------------------------------
+
+  /**
+   * 앱 바로 앞의 신뢰 프록시 단수. Render 1단, cloudflared 1단.
+   * 0 이면 X-Forwarded-For 를 읽지 않는다. staging·production 은 반드시 명시한다.
+   */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(3).optional(),
+  /** 신뢰 프록시의 접속 주소 대역 (쉼표 구분 IP/CIDR). cloudflared 는 127.0.0.1,::1. */
+  TRUST_PROXY_CIDRS: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -171,6 +184,27 @@ const envSchemaWithRules = envSchema.superRefine((value, ctx) => {
       path: ['INTERNAL_TOKEN_SECRET'],
       message: 'pepper 와 토큰 서명 키는 서로 달라야 해요.',
     });
+  }
+
+  // 빠뜨리면 Render 뒤의 모든 사용자가 프록시 주소 하나로 묶여 IP 레이트리밋이 전체 차단으로 바뀐다.
+  if (value.APP_ENV !== 'dev' && value.TRUST_PROXY_HOPS == null) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['TRUST_PROXY_HOPS'],
+      message: 'staging·운영은 앞단 프록시 단수를 명시해야 해요 (직접 노출이면 0).',
+    });
+  }
+  if (value.TRUST_PROXY_CIDRS != null && value.TRUST_PROXY_CIDRS.trim() !== '') {
+    try {
+      parseProxyCidrs(value.TRUST_PROXY_CIDRS);
+      if ((value.TRUST_PROXY_HOPS ?? 0) === 0) throw new Error('UNUSED_TRUST_PROXY_CIDRS');
+    } catch {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TRUST_PROXY_CIDRS'],
+        message: 'IP/CIDR 목록 형식이어야 하고 TRUST_PROXY_HOPS 가 1 이상이어야 해요.',
+      });
+    }
   }
 
   // 사용자 토큰으로 관리자 API 가 열리는 사고를 키 단계에서 막는다.

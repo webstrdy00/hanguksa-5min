@@ -150,8 +150,45 @@ describe('loadEnv', () => {
   });
 
   it('APP_ENV 는 dev/staging/production 만 허용한다', () => {
-    expect(loadEnv({ ...baseEnv, ...journalEnv, APP_ENV: 'staging' }).APP_ENV).toBe('staging');
+    expect(
+      loadEnv({ ...baseEnv, ...journalEnv, APP_ENV: 'staging', TRUST_PROXY_HOPS: '1' }).APP_ENV,
+    ).toBe('staging');
     expect(() => loadEnv({ ...baseEnv, APP_ENV: 'qa' })).toThrow(/APP_ENV/);
+  });
+
+  it('staging·운영은 프록시 단수를 명시하지 않으면 기동하지 않는다', () => {
+    expect(() => loadEnv({ ...baseEnv, ...journalEnv, APP_ENV: 'staging' })).toThrow(
+      /TRUST_PROXY_HOPS/,
+    );
+    const staging = loadEnv({
+      ...baseEnv,
+      ...journalEnv,
+      APP_ENV: 'staging',
+      TRUST_PROXY_HOPS: '0',
+    });
+    expect(staging.TRUST_PROXY_HOPS).toBe(0);
+    expect(loadEnv(baseEnv).TRUST_PROXY_HOPS).toBeUndefined();
+  });
+
+  it('프록시 단수와 대역 형식을 검증하고 값은 오류에 싣지 않는다', () => {
+    expect(() => loadEnv({ ...baseEnv, TRUST_PROXY_HOPS: '4' })).toThrow(/TRUST_PROXY_HOPS/);
+    expect(() => loadEnv({ ...baseEnv, TRUST_PROXY_HOPS: '-1' })).toThrow(/TRUST_PROXY_HOPS/);
+    expect(
+      loadEnv({ ...baseEnv, TRUST_PROXY_HOPS: '1', TRUST_PROXY_CIDRS: '127.0.0.1,::1' })
+        .TRUST_PROXY_CIDRS,
+    ).toBe('127.0.0.1,::1');
+    // 대역만 있고 단수가 0 이면 설정 실수다.
+    expect(() => loadEnv({ ...baseEnv, TRUST_PROXY_CIDRS: '127.0.0.1' })).toThrow(
+      /TRUST_PROXY_CIDRS/,
+    );
+    const invalid = '10.0.0.0/99';
+    try {
+      loadEnv({ ...baseEnv, TRUST_PROXY_HOPS: '1', TRUST_PROXY_CIDRS: invalid });
+      expect.unreachable();
+    } catch (error) {
+      expect(String(error)).toMatch(/TRUST_PROXY_CIDRS/);
+      expect(String(error)).not.toContain(invalid);
+    }
   });
 
   it('PORT 범위를 검증한다', () => {

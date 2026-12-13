@@ -4,8 +4,10 @@ import Fastify from 'fastify';
 import type { IdentityProvider } from './auth/identity-provider.ts';
 import { createIdentityProvider } from './auth/provider-factory.ts';
 import { AuthService } from './auth/service.ts';
+import { env } from './config/env.ts';
 import { registerErrorHandler } from './http/error-handler.ts';
 import { registerSecurity } from './http/security.ts';
+import { createProxyTrust, parseProxyCidrs, type ProxyTrustConfig } from './http/trust-proxy.ts';
 import type { AppInstance } from './http/types.ts';
 import { logger } from './observability/logger.ts';
 import { registerAdminExamRoutes } from './routes/admin-exams.ts';
@@ -32,13 +34,24 @@ export interface BuildAppOptions {
    * 지정하지 않으면 환경변수에 따라 toss / mock 을 골라 생성한다.
    */
   identityProvider?: IdentityProvider;
+  /**
+   * 프록시 신뢰 범위 주입 (테스트용 이음).
+   * 지정하지 않으면 TRUST_PROXY_HOPS / TRUST_PROXY_CIDRS 를 쓴다.
+   */
+  proxyTrust?: ProxyTrustConfig;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<AppInstance> {
+  // trustProxy: true 는 X-Forwarded-For 의 가장 왼쪽(클라이언트가 쓴) 값을 request.ip 로 삼는다.
+  // 앞단 프록시가 덧붙인 hop 까지만 신뢰한다. 근거는 http/trust-proxy.ts.
+  const proxyTrust = options.proxyTrust ?? {
+    hops: env.TRUST_PROXY_HOPS ?? 0,
+    cidrs: parseProxyCidrs(env.TRUST_PROXY_CIDRS),
+  };
   const app = Fastify({
     loggerInstance: logger,
     genReqId: () => randomUUID(),
-    trustProxy: true,
+    trustProxy: createProxyTrust(proxyTrust),
     bodyLimit: 1024 * 256,
     ajv: {
       customOptions: {
