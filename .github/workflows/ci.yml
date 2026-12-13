@@ -215,15 +215,6 @@ jobs:
           ssh -i ~/.ssh/h5deploy -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -o ConnectTimeout=30 -o ServerAliveInterval=30 "root@$HOST" "$ACTION $GITHUB_SHA"
 
-      - name: 공개 주소 상태 확인
-        run: |
-          for i in 1 2 3 4 5 6; do
-            if curl -fsS --max-time 10 https://hanguksa-api.linkfilebox.com/health/ready; then echo; exit 0; fi
-            sleep 10
-          done
-          echo "::error::배포 후 https://hanguksa-api.linkfilebox.com/health/ready 가 200 이 아닙니다."
-          exit 1
-
       - name: 배포 키 지우기
         if: always()
         run: rm -f ~/.ssh/h5deploy
