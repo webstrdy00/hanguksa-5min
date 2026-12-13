@@ -12,6 +12,7 @@ import {
   Section,
   StatusTag,
 } from '../components/common.tsx';
+import { openPrivacyPolicy } from '../legal/privacy.ts';
 
 /**
  * 설정 (02 UX §3).
@@ -130,6 +131,11 @@ export function SettingsScreen(): JSX.Element {
       <Section>
         <h2 style={{ fontSize: 15, fontWeight: 700, margin: '24px 0 8px' }}>서비스 정보</h2>
         <SettingsScreenNotice />
+        <div style={{ marginTop: 12 }}>
+          <ActionButton variant="secondary" onClick={() => void openPrivacyPolicy()}>
+            개인정보처리방침
+          </ActionButton>
+        </div>
       </Section>
 
       <div style={{ height: 32 }} />
