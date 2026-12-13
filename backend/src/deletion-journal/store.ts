@@ -97,6 +97,10 @@ export function createDeletionJournalStore(
       from journal_metadata where id = 1
       ${lock === 'update' ? transaction`for update` : lock === 'share' ? transaction`for share` : transaction``}
     `;
+    return readyMetadata(rows);
+  }
+
+  function readyMetadata(rows: readonly DeletionJournalMetadata[]): DeletionJournalMetadata {
     const row = rows[0];
     if (
       rows.length !== 1 ||
@@ -202,16 +206,30 @@ export function createDeletionJournalStore(
     has: (userId) =>
       sanitized(async () => {
         if (!validUuid(userId)) throw unavailable();
-        return sql.begin(async (transaction) => {
-          await metadata(transaction);
-          const [result] = await transaction<{ present: boolean }[]>`
-            select exists (
-              select 1 from journal_entries where subject_user_id = ${userId}::uuid
-            ) as present
-          `;
-          if (!result || typeof result.present !== 'boolean') throw unavailable();
-          return result.present;
-        });
+        // Runs on every authenticated request, so it must cost one network round trip.
+        // A simple-protocol message with two statements runs them in one implicit transaction,
+        // in order: the FOR SHARE lock waits for an in-flight append, and the second statement
+        // takes a fresh read-committed snapshot that sees the committed entry, exactly like the
+        // former BEGIN / metadata / exists / COMMIT sequence. The simple protocol takes no bind
+        // parameters, so the only interpolated value is the UUID validated above, as a literal.
+        const subject = userId.toLowerCase();
+        const results = (await sql.unsafe(`
+          select journal_id as "journalId", dataset_id as "datasetId",
+                 initialized, entry_count as "entryCount"
+          from journal_metadata where id = 1
+          for share;
+          select exists (
+            select 1 from journal_entries where subject_user_id = '${subject}'::uuid
+          ) as present;
+        `)) as unknown as [DeletionJournalMetadata[], { present: unknown }[]];
+        if (!Array.isArray(results) || results.length !== 2) throw unavailable();
+        readyMetadata(results[0]);
+        const presence = results[1];
+        const [result] = presence;
+        if (presence.length !== 1 || !result || typeof result.present !== 'boolean') {
+          throw unavailable();
+        }
+        return result.present;
       }),
 
     list: (afterOrdinal, limit) =>
