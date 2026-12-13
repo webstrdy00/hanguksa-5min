@@ -1,8 +1,9 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { questionRevisions, questions } from '../db/schema/content.ts';
 import { users } from '../db/schema/identity.ts';
 import {
+  MAX_PRACTICE_ROUNDS,
   answers,
   mastery,
   studySessionItems,
@@ -15,8 +16,11 @@ import { assertStudyDate, canCompleteSessionAt, toStudyDate, type StudyDate } fr
 import {
   SESSION_SIZE,
   selectDailySet,
+  selectPracticeSet,
   type MasterySnapshot,
   type PoolQuestion,
+  type SchedulerInput,
+  type SelectedSlot,
 } from '../domain/session-scheduler.ts';
 import { nextReviewState } from '../domain/review-schedule.ts';
 import { nextStreak } from '../domain/streak.ts';
@@ -51,6 +55,8 @@ export interface SessionView {
   session: {
     id: string;
     studyDate: StudyDate;
+    /** 0 = 오늘 학습, 1 이상 = 추가 연습 회차 */
+    practiceRound: number;
     completedAt: string | null;
     score: number | null;
     createdAt: string;
@@ -104,6 +110,7 @@ async function loadSessionView(sessionId: string): Promise<SessionView> {
     session: {
       id: session.id,
       studyDate: assertStudyDate(session.studyDate),
+      practiceRound: session.practiceRound,
       completedAt: session.completedAt?.toISOString() ?? null,
       score: session.score,
       createdAt: session.createdAt.toISOString(),
@@ -135,25 +142,13 @@ async function loadSessionView(sessionId: string): Promise<SessionView> {
   };
 }
 
-/**
- * 오늘 세션 생성 또는 재사용 (08 §2 멱등).
- *
- * UNIQUE(user_id, study_date) 가 하루 한 세션을 보장한다.
- * 동시에 두 요청이 들어와도 하나만 INSERT 되고 나머지는 기존 세션을 그대로 받는다.
- */
-export async function startTodaySession(userId: string, now: Date): Promise<SessionView> {
-  const studyDate = toStudyDate(now);
+interface SchedulingContext {
+  targetExamId: string | null;
+  input: SchedulerInput;
+}
 
-  const [existing] = await db
-    .select({ id: studySessions.id })
-    .from(studySessions)
-    .where(and(eq(studySessions.userId, userId), eq(studySessions.studyDate, studyDate)))
-    .limit(1);
-
-  if (existing != null) {
-    return await loadSessionView(existing.id);
-  }
-
+/** 출제 후보·복습 상태·숙련도를 한 번에 읽는다. 오늘 학습과 추가 연습이 같은 입력을 쓴다. */
+async function loadSchedulingContext(userId: string, now: Date): Promise<SchedulingContext> {
   const [profile] = await db
     .select({ targetGrade: users.targetGrade, targetExamId: users.targetExamId })
     .from(users)
@@ -199,30 +194,62 @@ export async function startTodaySession(userId: string, now: Date): Promise<Sess
     .from(mastery)
     .where(eq(mastery.userId, userId));
 
-  const selection = selectDailySet({
-    // era/topic 은 DB 에서 text 로 오지만 CHECK 제약이 값 집합을 보장한다.
-    pool: poolRows as PoolQuestion[],
-    states: stateRows,
-    mastery: masteryRows as MasterySnapshot[],
-    targetGrade: profile?.targetGrade ?? null,
-    now,
-  });
+  return {
+    targetExamId: profile?.targetExamId ?? null,
+    input: {
+      // era/topic 은 DB 에서 text 로 오지만 CHECK 제약이 값 집합을 보장한다.
+      pool: poolRows as PoolQuestion[],
+      states: stateRows,
+      mastery: masteryRows as MasterySnapshot[],
+      targetGrade: profile?.targetGrade ?? null,
+      now,
+    },
+  };
+}
 
-  if (selection.length < SESSION_SIZE) {
-    throw new AppError('DEPENDENCY_UNAVAILABLE', {
-      userMessage: '오늘의 문제를 준비하는 중이에요. 잠시 후 다시 시도해주세요.',
-      details: { selected: selection.length, required: SESSION_SIZE },
-    });
-  }
+async function findSessionId(
+  userId: string,
+  studyDate: StudyDate,
+  practiceRound: number,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ id: studySessions.id })
+    .from(studySessions)
+    .where(
+      and(
+        eq(studySessions.userId, userId),
+        eq(studySessions.studyDate, studyDate),
+        eq(studySessions.practiceRound, practiceRound),
+      ),
+    )
+    .limit(1);
+  return row?.id ?? null;
+}
+
+/**
+ * 세션과 5개 슬롯을 한 트랜잭션에 넣는다.
+ *
+ * UNIQUE(user_id, study_date, practice_round) 가 같은 회차의 중복 생성을 막는다.
+ * 동시 요청이 먼저 만들었다면 그 세션을 그대로 돌려준다.
+ */
+async function createSession(params: {
+  userId: string;
+  studyDate: StudyDate;
+  practiceRound: number;
+  targetExamId: string | null;
+  selection: SelectedSlot[];
+}): Promise<string> {
+  const { userId, studyDate, practiceRound, targetExamId, selection } = params;
 
   try {
-    const sessionId = await db.transaction(async (tx) => {
+    return await db.transaction(async (tx) => {
       const [created] = await tx
         .insert(studySessions)
         .values({
           userId,
           studyDate,
-          ...(profile?.targetExamId == null ? {} : { targetExamId: profile.targetExamId }),
+          practiceRound,
+          ...(targetExamId == null ? {} : { targetExamId }),
         })
         .returning({ id: studySessions.id });
 
@@ -241,19 +268,158 @@ export async function startTodaySession(userId: string, now: Date): Promise<Sess
 
       return created.id;
     });
-
-    return await loadSessionView(sessionId);
   } catch (error) {
-    // 동시 요청이 먼저 세션을 만들었다면 그 세션을 그대로 쓴다.
-    const [raced] = await db
-      .select({ id: studySessions.id })
-      .from(studySessions)
-      .where(and(eq(studySessions.userId, userId), eq(studySessions.studyDate, studyDate)))
-      .limit(1);
-
-    if (raced != null) return await loadSessionView(raced.id);
+    const raced = await findSessionId(userId, studyDate, practiceRound);
+    if (raced != null) return raced;
     throw error;
   }
+}
+
+/**
+ * 오늘 세션 생성 또는 재사용 (08 §2 멱등).
+ *
+ * practice_round 0 행이 하루 한 오늘 학습이다. 추가 연습 회차와 섞이지 않는다.
+ */
+export async function startTodaySession(userId: string, now: Date): Promise<SessionView> {
+  const studyDate = toStudyDate(now);
+
+  const existing = await findSessionId(userId, studyDate, 0);
+  if (existing != null) return await loadSessionView(existing);
+
+  const context = await loadSchedulingContext(userId, now);
+  const selection = selectDailySet(context.input);
+
+  if (selection.length < SESSION_SIZE) {
+    throw new AppError('DEPENDENCY_UNAVAILABLE', {
+      userMessage: '오늘의 문제를 준비하는 중이에요. 잠시 후 다시 시도해주세요.',
+      details: { selected: selection.length, required: SESSION_SIZE },
+    });
+  }
+
+  const sessionId = await createSession({
+    userId,
+    studyDate,
+    practiceRound: 0,
+    targetExamId: context.targetExamId,
+    selection,
+  });
+  return await loadSessionView(sessionId);
+}
+
+export interface PracticeStatus {
+  studyDate: StudyDate;
+  /** 오늘 학습을 마쳐야 추가 연습이 열린다. */
+  dailyCompleted: boolean;
+  maxRounds: number;
+  /** 오늘 시작한 추가 연습 회차 수 (진행 중 포함) */
+  startedRounds: number;
+  completedRounds: number;
+  /** 오늘 가장 최근 추가 연습. 아직 없으면 null */
+  current: SessionView | null;
+}
+
+interface RoundRow {
+  id: string;
+  practiceRound: number;
+  completedAt: Date | null;
+}
+
+async function loadTodayRounds(userId: string, studyDate: StudyDate): Promise<RoundRow[]> {
+  return await db
+    .select({
+      id: studySessions.id,
+      practiceRound: studySessions.practiceRound,
+      completedAt: studySessions.completedAt,
+    })
+    .from(studySessions)
+    .where(and(eq(studySessions.userId, userId), eq(studySessions.studyDate, studyDate)))
+    .orderBy(asc(studySessions.practiceRound));
+}
+
+async function toPracticeStatus(studyDate: StudyDate, rows: RoundRow[]): Promise<PracticeStatus> {
+  const practice = rows.filter((row) => row.practiceRound > 0);
+  const latest = practice.at(-1);
+
+  return {
+    studyDate,
+    dailyCompleted: rows.some((row) => row.practiceRound === 0 && row.completedAt != null),
+    maxRounds: MAX_PRACTICE_ROUNDS,
+    startedRounds: practice.length,
+    completedRounds: practice.filter((row) => row.completedAt != null).length,
+    current: latest == null ? null : await loadSessionView(latest.id),
+  };
+}
+
+/** 오늘의 추가 연습 현황. 조회만 하고 세션을 만들지 않는다. */
+export async function getPracticeStatus(userId: string, now: Date): Promise<PracticeStatus> {
+  const studyDate = toStudyDate(now);
+  return await toPracticeStatus(studyDate, await loadTodayRounds(userId, studyDate));
+}
+
+/**
+ * 추가 연습 회차 시작 (AGENTS.md §9 #19).
+ *
+ * - 오늘 학습을 마친 뒤에만 연다.
+ * - 진행 중인 회차가 있으면 새로 만들지 않고 그 회차를 돌려준다(연타·재진입 멱등).
+ * - 하루 MAX_PRACTICE_ROUNDS 회까지. 오늘 이미 나온 문항은 다시 내지 않는다.
+ */
+export async function startPracticeRound(userId: string, now: Date): Promise<PracticeStatus> {
+  const studyDate = toStudyDate(now);
+  const rows = await loadTodayRounds(userId, studyDate);
+
+  const daily = rows.find((row) => row.practiceRound === 0);
+  if (daily?.completedAt == null) {
+    throw new AppError('STATE_CONFLICT', {
+      userMessage: '오늘의 5문제를 먼저 풀어주세요.',
+      details: { reason: 'daily_not_completed' },
+    });
+  }
+
+  const latest = rows.at(-1) ?? daily;
+  if (latest.practiceRound > 0 && latest.completedAt == null) {
+    return await toPracticeStatus(studyDate, rows);
+  }
+
+  if (latest.practiceRound >= MAX_PRACTICE_ROUNDS) {
+    throw new AppError('STATE_CONFLICT', {
+      userMessage: '오늘 추가 연습을 모두 마쳤어요. 내일 다시 만나요.',
+      details: { reason: 'practice_limit_reached', maxRounds: MAX_PRACTICE_ROUNDS },
+    });
+  }
+
+  const usedToday = await db
+    .select({ canonicalQuestionId: studySessionItems.canonicalQuestionId })
+    .from(studySessionItems)
+    .where(
+      inArray(
+        studySessionItems.sessionId,
+        rows.map((row) => row.id),
+      ),
+    );
+
+  const context = await loadSchedulingContext(userId, now);
+  const selection = selectPracticeSet({
+    ...context.input,
+    excludeCanonicalIds: new Set(usedToday.map((row) => row.canonicalQuestionId)),
+  });
+
+  if (selection.length < SESSION_SIZE) {
+    // 문항이 바닥난 것은 재시도로 풀리지 않는다. 사용자가 판단할 수 있게 409 로 알린다.
+    throw new AppError('STATE_CONFLICT', {
+      userMessage: '지금은 더 풀 수 있는 새 문제가 없어요. 내일 다시 만나요.',
+      details: { reason: 'practice_pool_exhausted', selected: selection.length },
+    });
+  }
+
+  await createSession({
+    userId,
+    studyDate,
+    practiceRound: latest.practiceRound + 1,
+    targetExamId: context.targetExamId,
+    selection,
+  });
+
+  return await toPracticeStatus(studyDate, await loadTodayRounds(userId, studyDate));
 }
 
 export interface AnswerResult {
@@ -541,7 +707,13 @@ async function countProgress(
 }
 
 export interface CompleteResult {
-  session: { id: string; studyDate: StudyDate; score: number; completedAt: string };
+  session: {
+    id: string;
+    studyDate: StudyDate;
+    practiceRound: number;
+    score: number;
+    completedAt: string;
+  };
   streak: { days: number; lastStreakDate: StudyDate };
   validCount: number;
   alreadyCompleted: boolean;
@@ -590,6 +762,7 @@ export async function completeSession(
           session: {
             id: session.id,
             studyDate,
+            practiceRound: session.practiceRound,
             score: session.score ?? 0,
             completedAt: session.completedAt.toISOString(),
           },
@@ -618,14 +791,14 @@ export async function completeSession(
       }
 
       const completedAt = new Date();
-      const streak = nextStreak(
-        {
-          streakDays: profile.streakDays,
-          lastStreakDate:
-            profile.lastStreakDate == null ? null : assertStudyDate(profile.lastStreakDate),
-        },
-        studyDate,
-      );
+      const currentStreak = {
+        streakDays: profile.streakDays,
+        lastStreakDate:
+          profile.lastStreakDate == null ? null : assertStudyDate(profile.lastStreakDate),
+      };
+      // streak 는 오늘 학습(practice_round 0)만 반영한다. 추가 연습은 이어가기 기록을 바꾸지 않는다.
+      const streak =
+        session.practiceRound === 0 ? nextStreak(currentStreak, studyDate) : currentStreak;
 
       await tx
         .update(studySessions)
@@ -645,6 +818,7 @@ export async function completeSession(
         session: {
           id: session.id,
           studyDate,
+          practiceRound: session.practiceRound,
           score: progress.correctValid,
           completedAt: completedAt.toISOString(),
         },

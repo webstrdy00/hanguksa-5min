@@ -19,12 +19,16 @@ import { questionRevisions, questions } from './content.ts';
 import { examSchedules } from './exams.ts';
 import { users } from './identity.ts';
 
+/** 하루에 열 수 있는 추가 연습 횟수 (AGENTS.md §9 #19, 2026-12-13 확정). */
+export const MAX_PRACTICE_ROUNDS = 2;
+
 /**
- * 오늘의 학습 세션 (08 §1, 09 §1).
+ * 학습 세션 (08 §1, 09 §1).
  *
  * - study_date 는 서버 Asia/Seoul 기준 달력 날짜다. 시각이 아니라 date 타입을 쓴다.
- * - UNIQUE(user_id, study_date) 가 "하루 한 세션"을 DB 레벨에서 보장한다.
- *   동시 요청이 들어와도 두 번째 INSERT 가 거부되므로 멱등 처리가 가능하다.
+ * - practice_round 0 이 오늘 학습이고, 1~MAX_PRACTICE_ROUNDS 가 그날의 추가 연습이다.
+ * - UNIQUE(user_id, study_date, practice_round) 가 "하루 한 오늘 학습"과 회차별 한 세션을
+ *   DB 레벨에서 보장한다. 동시 요청이 들어와도 두 번째 INSERT 가 거부되므로 멱등 처리가 가능하다.
  * - 세트 5개는 study_session_items 에 고정된다.
  */
 export const studySessions = pgTable(
@@ -36,6 +40,8 @@ export const studySessions = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     /** KST 달력 날짜 (09 §1) */
     studyDate: date('study_date').notNull(),
+    /** 0 = 오늘 학습, 1 이상 = 추가 연습 회차. streak 는 0 만 반영한다. */
+    practiceRound: integer('practice_round').notNull().default(0),
     /** 세션 생성 시점의 목표 회차. 이후 목표를 바꿔도 과거 세션은 그대로 남는다 (08 §2). */
     targetExamId: uuid('target_exam_id').references(() => examSchedules.id, {
       onDelete: 'set null',
@@ -47,7 +53,11 @@ export const studySessions = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex('study_sessions_user_date_key').on(t.userId, t.studyDate),
+    uniqueIndex('study_sessions_user_date_round_key').on(t.userId, t.studyDate, t.practiceRound),
+    check(
+      'study_sessions_practice_round_check',
+      sql`${t.practiceRound} between 0 and ${sql.raw(String(MAX_PRACTICE_ROUNDS))}`,
+    ),
     index('study_sessions_completed_idx').on(t.completedAt),
     check('study_sessions_score_check', sql`${t.score} is null or ${t.score} between 0 and 5`),
     /** 완료 시각과 점수는 함께 확정된다. */

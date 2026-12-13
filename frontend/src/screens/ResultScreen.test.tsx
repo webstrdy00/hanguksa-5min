@@ -18,6 +18,7 @@ function makeSession(completed = false): SessionResponse {
     session: {
       id: 'MOCK-session',
       studyDate: '2026-09-06',
+      practiceRound: 0,
       completedAt: completed ? '2026-09-06T10:00:00Z' : null,
       score: completed ? 4 : null,
       createdAt: '2026-09-06T09:00:00Z',
@@ -46,6 +47,7 @@ function makeComplete(alreadyCompleted = false): CompleteResponse {
     session: {
       id: 'MOCK-session',
       studyDate: '2026-09-06',
+      practiceRound: 0,
       score: 4,
       completedAt: '2026-09-06T10:00:00Z',
     },

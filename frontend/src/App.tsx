@@ -85,6 +85,8 @@ export default function App(): JSX.Element {
         <Route path="/onboarding" element={<OnboardingScreen />} />
         <Route path="/study" element={<StudyScreen />} />
         <Route path="/result" element={<ResultScreen />} />
+        <Route path="/practice" element={<StudyScreen kind="practice" />} />
+        <Route path="/practice/result" element={<ResultScreen kind="practice" />} />
         <Route path="/wrong-notes" element={<WrongNotesScreen />} />
         <Route path="/progress" element={<ProgressScreen />} />
         <Route path="/settings" element={<SettingsScreen />} />

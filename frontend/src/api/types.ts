@@ -66,11 +66,26 @@ export interface SessionResponse {
   session: {
     id: string;
     studyDate: string;
+    /** 0 = 오늘 학습, 1 이상 = 추가 연습 회차 */
+    practiceRound: number;
     completedAt: string | null;
     score: number | null;
     createdAt: string;
   };
   items: SessionItem[];
+}
+
+/** 추가 연습 현황 (GET/POST /v1/study/practice) */
+export interface PracticeStatus {
+  /** 서버 kill switch. 꺼져 있으면 시작 버튼을 숨긴다. */
+  enabled: boolean;
+  studyDate: string;
+  dailyCompleted: boolean;
+  maxRounds: number;
+  startedRounds: number;
+  completedRounds: number;
+  /** 오늘 가장 최근 추가 연습. 아직 없으면 null */
+  current: SessionResponse | null;
 }
 
 export interface AnswerResponse {
@@ -85,7 +100,13 @@ export interface AnswerResponse {
 }
 
 export interface CompleteResponse {
-  session: { id: string; studyDate: string; score: number; completedAt: string };
+  session: {
+    id: string;
+    studyDate: string;
+    practiceRound: number;
+    score: number;
+    completedAt: string;
+  };
   streak: { days: number; lastStreakDate: string };
   validCount: number;
   alreadyCompleted: boolean;

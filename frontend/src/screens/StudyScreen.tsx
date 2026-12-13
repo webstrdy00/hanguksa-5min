@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
-import { useSubmitAnswer, useTodaySession } from '../api/hooks.ts';
+import { useStudySession, useSubmitAnswer, type StudyKind } from '../api/hooks.ts';
 import { ERA_LABELS, TOPIC_LABELS, type SessionItem } from '../api/types.ts';
 import { trackClick, trackOperational, trackScreen } from '../analytics/events.ts';
 import { scheduleFirstQuestionReady } from '../analytics/study-performance.ts';
@@ -28,21 +28,28 @@ import {
  * - 답안 제출 중에는 선택지를 잠가 중복 제출을 막는다 (02 UX §5).
  * - 정답/오답을 색만으로 구분하지 않는다. 기호와 텍스트를 함께 쓴다 (공통 05 §3).
  * - void 된 문항은 풀지 않고 넘어간다. 사용자 잘못이 아니다 (09 §2).
+ *
+ * 추가 연습(kind="practice")도 같은 화면을 쓴다. 세션 출처와 결과 경로만 다르다.
  */
-export function StudyScreen(): JSX.Element {
+export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Element {
   const navigate = useNavigate();
-  const session = useTodaySession(true);
+  const session = useStudySession(kind);
+  const isPractice = kind === 'practice';
+  const resultPath = isPractice ? '/practice/result' : '/result';
+  const preparingLabel = isPractice
+    ? '추가 연습 문제를 준비하고 있어요'
+    : '오늘의 문제를 준비하고 있어요';
   const [studyEntryAtMs] = useState(() => performance.now());
   const [cursor, setCursor] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
   const [reportTarget, setReportTarget] = useState<string | null>(null);
 
   const sessionId = session.data?.session.id;
-  const submitAnswer = useSubmitAnswer(sessionId);
+  const submitAnswer = useSubmitAnswer(sessionId, kind);
 
   useEffect(() => {
-    trackScreen('study');
-  }, []);
+    trackScreen(isPractice ? 'extra_practice' : 'study');
+  }, [isPractice]);
 
   const items = useMemo(() => session.data?.items ?? [], [session.data]);
   const current: SessionItem | undefined = items[cursor];
@@ -99,7 +106,7 @@ export function StudyScreen(): JSX.Element {
     if (nextIndex === -1) {
       const anyLeft = items.findIndex((item) => !item.voided && !item.answered);
       if (anyLeft === -1) {
-        void navigate('/result');
+        void navigate(resultPath);
         return;
       }
       setCursor(anyLeft);
@@ -141,20 +148,31 @@ export function StudyScreen(): JSX.Element {
     <Screen>
       <AsyncBoundary
         query={{ ...session, refetch: () => void refreshSession() }}
-        loadingLabel="오늘의 문제를 준비하고 있어요"
+        loadingLabel={preparingLabel}
       >
         {(data) => {
+          if (data == null) {
+            // 추가 연습은 결과 화면·홈의 버튼으로만 시작한다. 이 화면이 회차를 만들지 않는다.
+            return (
+              <EmptyState
+                title="진행 중인 추가 연습이 없어요"
+                description="오늘의 5문제를 마치면 추가 연습을 시작할 수 있어요."
+                action={<ActionButton onClick={() => void navigate('/')}>홈으로</ActionButton>}
+              />
+            );
+          }
+
           if (data.session.completedAt != null && remaining === 0) {
             return (
               <EmptyState
-                title="오늘 학습을 마쳤어요"
+                title={isPractice ? '추가 연습을 마쳤어요' : '오늘 학습을 마쳤어요'}
                 description="복습은 오답노트에서 이어서 할 수 있어요."
                 action={
                   <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                     <ActionButton variant="secondary" onClick={() => void navigate('/wrong-notes')}>
                       오답노트
                     </ActionButton>
-                    <ActionButton onClick={() => void navigate('/result')}>결과 보기</ActionButton>
+                    <ActionButton onClick={() => void navigate(resultPath)}>결과 보기</ActionButton>
                   </div>
                 }
               />
@@ -188,6 +206,7 @@ export function StudyScreen(): JSX.Element {
                   }}
                 >
                   <span style={{ fontSize: 14, color: '#6b7684' }}>
+                    {isPractice && `추가 연습 ${data.session.practiceRound}회 · `}
                     {cursor + 1} / {items.length}
                   </span>
                   <button
@@ -247,7 +266,6 @@ export function StudyScreen(): JSX.Element {
                         fontWeight: 700,
                         lineHeight: 1.5,
                         margin: '12px 0 20px',
-                        wordBreak: 'keep-all',
                       }}
                     >
                       {current.prompt}
@@ -292,21 +310,27 @@ export function StudyScreen(): JSX.Element {
                               name={`choice-${current.questionRevisionId}`}
                               checked={isChosen}
                               onChange={() => setSelected(index)}
-                              style={{ width: 20, height: 20, marginTop: 2 }}
+                              style={{ width: 20, height: 20, marginTop: 2, flexShrink: 0 }}
                             />
+                            {/*
+                              태그를 글 아래에 둔다. 같은 줄 오른쪽에 두면 채점 순간 글 폭이 줄어
+                              이미 읽은 선택지가 다시 줄바꿈되고 아래 칸이 밀린다.
+                            */}
                             <span
                               style={{
                                 flex: 1,
-                                fontSize: 15,
-                                lineHeight: 1.5,
-                                wordBreak: 'keep-all',
+                                minWidth: 0,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'flex-start',
+                                gap: 6,
                               }}
                             >
-                              {choice}
+                              <span style={{ fontSize: 15, lineHeight: 1.5 }}>{choice}</span>
+                              {/* 색만으로 구분하지 않는다 */}
+                              {isAnswer && <StatusTag tone="correct">정답</StatusTag>}
+                              {isWrongPick && <StatusTag tone="wrong">내 선택</StatusTag>}
                             </span>
-                            {/* 색만으로 구분하지 않는다 */}
-                            {isAnswer && <StatusTag tone="correct">정답</StatusTag>}
-                            {isWrongPick && <StatusTag tone="wrong">내 선택</StatusTag>}
                           </label>
                         );
                       })}
@@ -373,9 +397,7 @@ export function StudyScreen(): JSX.Element {
                     onClick={submit}
                     disabled={selected == null || needsSessionRefresh}
                     pending={submitAnswer.isPending || (needsSessionRefresh && session.isFetching)}
-                    pendingLabel={
-                      needsSessionRefresh ? '오늘의 문제를 준비하고 있어요' : '채점하고 있어요'
-                    }
+                    pendingLabel={needsSessionRefresh ? preparingLabel : '채점하고 있어요'}
                   >
                     답 제출하기
                   </ActionButton>

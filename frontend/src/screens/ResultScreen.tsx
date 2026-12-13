@@ -1,10 +1,19 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { queryKeys, useCompleteSession, useTodaySession } from '../api/hooks.ts';
-import { reportDailyStudyCompletion } from '../analytics/completion.ts';
+import {
+  useCompleteSession,
+  usePracticeStatus,
+  useStudySession,
+  type StudyKind,
+} from '../api/hooks.ts';
+import {
+  reportDailyStudyCompletion,
+  reportExtraPracticeCompletion,
+} from '../analytics/completion.ts';
 import { trackScreen } from '../analytics/events.ts';
-import { ERA_LABELS, type SessionResponse } from '../api/types.ts';
+import { ERA_LABELS } from '../api/types.ts';
+import { ExtraPracticeCta, practiceAction } from '../components/ExtraPracticeCta.tsx';
 import {
   ActionButton,
   AsyncBoundary,
@@ -25,18 +34,24 @@ import {
  *
  * 유효 문항에 모두 답했을 때만 완료를 요청한다. 재요청해도 서버가 같은 결과를 주지만
  * 클라이언트도 중복 호출을 만들지 않는다 (02 UX §5).
+ *
+ * 추가 연습(kind="practice") 결과도 같은 화면을 쓴다. streak 와 대표 전환은 오늘 학습에만 있다.
  */
-export function ResultScreen(): JSX.Element {
+export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Element {
   const navigate = useNavigate();
   const client = useQueryClient();
-  const session = useTodaySession(true);
+  const isPractice = kind === 'practice';
+  const session = useStudySession(kind);
   const sessionId = session.data?.session.id;
-  const complete = useCompleteSession(sessionId);
+  const complete = useCompleteSession(sessionId, kind);
   const requested = useRef<string | null>(null);
+  // 추가 연습 버튼이 없을 때는 "홈으로"가 주 행동이다. 버튼과 같은 쿼리를 공유한다.
+  const practice = usePracticeStatus(session.data?.session.completedAt != null);
+  const practiceAvailable = practiceAction(practice.data).type !== 'none';
 
   useEffect(() => {
-    trackScreen('result');
-  }, []);
+    trackScreen(isPractice ? 'extra_practice_result' : 'result');
+  }, [isPractice]);
 
   const alreadyCompleted = session.data?.session.completedAt != null;
   const allAnswered = session.data?.items.every((item) => item.voided || item.answered) === true;
@@ -44,6 +59,15 @@ export function ResultScreen(): JSX.Element {
   useEffect(() => {
     const data = session.data;
     if (data == null || data.session.completedAt == null || data.session.score == null) return;
+    if (isPractice) {
+      reportExtraPracticeCompletion(client, {
+        sessionId: data.session.id,
+        round: data.session.practiceRound,
+        score: data.session.score,
+        validCount: data.items.filter((item) => !item.voided).length,
+      });
+      return;
+    }
     // Requery/revisit also recovers a lost completion response or rejected SDK call.
     // Today-session has no streak value; do not invent one for a recovered event.
     reportDailyStudyCompletion(client, {
@@ -51,7 +75,7 @@ export function ResultScreen(): JSX.Element {
       score: data.session.score,
       validCount: data.items.filter((item) => !item.voided).length,
     });
-  }, [client, session.data, session.dataUpdatedAt]);
+  }, [client, isPractice, session.data, session.dataUpdatedAt]);
 
   useEffect(() => {
     if (sessionId == null || requested.current === sessionId || alreadyCompleted || !allAnswered) {
@@ -61,12 +85,16 @@ export function ResultScreen(): JSX.Element {
     // mutateAsync's continuation survives unmount; per-call onSuccess does not.
     void complete.mutateAsync().then(
       (data) => {
-        // Inactive queries are only invalidated, not refetched. Persist the server's
-        // completion before a revisit can POST from the old unfinished cache entry.
-        client.setQueryData<SessionResponse>(queryKeys.session, (previous) => {
-          if (previous == null || previous.session.id !== data.session.id) return previous;
-          return { ...previous, session: { ...previous.session, ...data.session } };
-        });
+        // useCompleteSession has already persisted the server's completion in the cache.
+        if (data.session.practiceRound > 0) {
+          reportExtraPracticeCompletion(client, {
+            sessionId: data.session.id,
+            round: data.session.practiceRound,
+            score: data.session.score,
+            validCount: data.validCount,
+          });
+          return;
+        }
         reportDailyStudyCompletion(client, {
           sessionId: data.session.id,
           score: data.session.score,
@@ -84,6 +112,15 @@ export function ResultScreen(): JSX.Element {
     <Screen>
       <AsyncBoundary query={session} loadingLabel="결과를 정리하고 있어요">
         {(data) => {
+          if (data == null) {
+            return (
+              <EmptyState
+                title="진행 중인 추가 연습이 없어요"
+                action={<ActionButton onClick={() => void navigate('/')}>홈으로</ActionButton>}
+              />
+            );
+          }
+
           const answered = data.items.filter((item) => !item.voided && item.answered);
           const wrongItems = answered.filter((item) => item.isCorrect === false);
           const voidedCount = data.items.filter((item) => item.voided).length;
@@ -95,18 +132,21 @@ export function ResultScreen(): JSX.Element {
           const score = completed?.session.score ?? data.session.score;
           const validCount =
             completed?.validCount ?? data.items.filter((item) => !item.voided).length;
-          const streakDays = completed?.streak.days;
+          // 추가 연습은 streak 를 바꾸지 않는다. 완료 응답에 든 값도 표시하지 않는다.
+          const streakDays = isPractice ? undefined : completed?.streak.days;
 
           if (!isCompleted && remaining > 0) {
             return (
               <>
                 <EmptyState
                   title="아직 풀지 않은 문제가 있어요"
-                  description={`남은 ${remaining}문제를 풀면 오늘의 결과를 볼 수 있어요.`}
+                  description={`남은 ${remaining}문제를 풀면 ${isPractice ? '추가 연습' : '오늘의'} 결과를 볼 수 있어요.`}
                 />
                 <div style={{ flex: 1 }} />
                 <BottomCta>
-                  <ActionButton onClick={() => void navigate('/study')}>이어서 풀기</ActionButton>
+                  <ActionButton onClick={() => void navigate(isPractice ? '/practice' : '/study')}>
+                    이어서 풀기
+                  </ActionButton>
                 </BottomCta>
               </>
             );
@@ -129,7 +169,13 @@ export function ResultScreen(): JSX.Element {
           }
 
           if (!isCompleted || score == null) {
-            return <LoadingState label="오늘 학습을 마무리하고 있어요" />;
+            return (
+              <LoadingState
+                label={
+                  isPractice ? '추가 연습을 마무리하고 있어요' : '오늘 학습을 마무리하고 있어요'
+                }
+              />
+            );
           }
 
           const wrongEras = [...new Set(wrongItems.map((item) => item.era))];
@@ -138,14 +184,16 @@ export function ResultScreen(): JSX.Element {
             <>
               <Section>
                 <div style={{ paddingTop: 40, textAlign: 'center' }}>
-                  <p style={{ color: '#6b7684', fontSize: 15, margin: '0 0 8px' }}>오늘의 결과</p>
+                  <p style={{ color: '#6b7684', fontSize: 15, margin: '0 0 8px' }}>
+                    {isPractice ? `추가 연습 ${data.session.practiceRound}회 결과` : '오늘의 결과'}
+                  </p>
                   <p style={{ fontSize: 40, fontWeight: 800, margin: 0, lineHeight: 1.1 }}>
                     {score}
                     <span style={{ fontSize: 22, color: '#8b95a1' }}> / {validCount}</span>
                   </p>
                   {validCount === 0 && (
                     <>
-                      <p>오늘 학습을 마쳤어요.</p>
+                      <p>{isPractice ? '추가 연습을 마쳤어요.' : '오늘 학습을 마쳤어요.'}</p>
                       <p style={{ marginTop: 12, color: '#6b7684', fontSize: 15 }}>
                         모든 문항이 제외되어 채점 대상 문항이 없어요.
                       </p>
@@ -211,11 +259,19 @@ export function ResultScreen(): JSX.Element {
 
               <div style={{ flex: 1 }} />
               <BottomCta>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <ActionButton variant="secondary" onClick={() => void navigate('/wrong-notes')}>
-                    오답노트
-                  </ActionButton>
-                  <ActionButton onClick={() => void navigate('/')}>홈으로</ActionButton>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {isCompleted && <ExtraPracticeCta />}
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <ActionButton variant="secondary" onClick={() => void navigate('/wrong-notes')}>
+                      오답노트
+                    </ActionButton>
+                    <ActionButton
+                      variant={practiceAvailable ? 'secondary' : 'primary'}
+                      onClick={() => void navigate('/')}
+                    >
+                      홈으로
+                    </ActionButton>
+                  </div>
                 </div>
               </BottomCta>
             </>

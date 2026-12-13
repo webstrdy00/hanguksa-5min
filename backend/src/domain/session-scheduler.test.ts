@@ -6,6 +6,7 @@ import {
   WEAK_SLOTS,
   difficultyRank,
   selectDailySet,
+  selectPracticeSet,
   smoothedAccuracy,
   type MasterySnapshot,
   type PoolQuestion,
@@ -338,5 +339,82 @@ describe('smoothedAccuracy (07 §3)', () => {
   it('표본이 적을 때 극단값을 완화한다', () => {
     // 1문제 다 틀림: 0% 가 아니라 40% 로 본다.
     expect(smoothedAccuracy(0, 1)).toBeCloseTo(0.4);
+  });
+});
+
+describe('추가 연습 구성 (AGENTS.md §9 #19: 취약 1 + 신규 4)', () => {
+  const pool = Array.from({ length: 30 }, (_, i) =>
+    question(String(i).padStart(2, '0'), {
+      era: i < 10 ? 'modern' : 'ancient',
+      topic: i < 10 ? 'society' : 'culture',
+    }),
+  );
+  const weakMastery: MasterySnapshot[] = [
+    { era: 'modern', topic: 'society', seenCount: 10, correctCount: 1 },
+  ];
+
+  it('기한이 지난 복습이 있어도 복습 슬롯 없이 취약 1 + 신규 4 로 고른다', () => {
+    const due: UserQuestionSnapshot = {
+      canonicalQuestionId: 'q-20',
+      reviewDueAt: daysAgo(1),
+      lastSeenAt: daysAgo(2),
+    };
+
+    const result = selectPracticeSet({
+      ...input({ pool, states: [due], mastery: weakMastery }),
+      excludeCanonicalIds: new Set(),
+    });
+
+    expect(result.map((slot) => slot.slotSource)).toEqual(['weak', 'new', 'new', 'new', 'new']);
+    expect(result.map((slot) => slot.slotIndex)).toEqual([0, 1, 2, 3, 4]);
+    expect(result.map((slot) => slot.canonicalQuestionId)).not.toContain('q-20');
+  });
+
+  it('오늘 나온 문항과 복습 일정이 잡힌 문항(기한 전 포함)은 내지 않는다', () => {
+    const excluded = new Set(pool.slice(0, 22).map((row) => row.canonicalQuestionId));
+    const scheduled: UserQuestionSnapshot[] = ['q-22', 'q-23'].map((id) => ({
+      canonicalQuestionId: id,
+      reviewDueAt: new Date(NOW.getTime() + 3 * 86_400_000),
+      lastSeenAt: daysAgo(40),
+    }));
+
+    const result = selectPracticeSet({
+      ...input({ pool, states: scheduled, mastery: weakMastery }),
+      excludeCanonicalIds: excluded,
+    });
+
+    expect(result.map((slot) => slot.canonicalQuestionId)).toEqual([
+      'q-24',
+      'q-25',
+      'q-26',
+      'q-27',
+      'q-28',
+    ]);
+  });
+
+  it('남은 후보가 5개보다 적으면 제외 문항으로 채우지 않고 있는 만큼만 돌려준다', () => {
+    const excluded = new Set(pool.slice(0, 27).map((row) => row.canonicalQuestionId));
+
+    const result = selectPracticeSet({ ...input({ pool }), excludeCanonicalIds: excluded });
+
+    expect(result.map((slot) => slot.canonicalQuestionId)).toEqual(['q-27', 'q-28', 'q-29']);
+  });
+
+  it('추가 연습 함수가 오늘 학습 구성(복습 2 + 취약 1 + 신규 2)을 바꾸지 않는다', () => {
+    const states = pool.slice(10, 12).map((row) => ({
+      canonicalQuestionId: row.canonicalQuestionId,
+      reviewDueAt: daysAgo(1),
+      lastSeenAt: daysAgo(2),
+    }));
+
+    const daily = selectDailySet(input({ pool, states, mastery: weakMastery }));
+
+    expect(daily.map((slot) => slot.slotSource)).toEqual([
+      'review',
+      'review',
+      'weak',
+      'new',
+      'new',
+    ]);
   });
 });

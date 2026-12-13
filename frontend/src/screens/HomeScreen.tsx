@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { trackClick, trackScreen } from '../analytics/events.ts';
-import { useCorrections, useExams, useProgress } from '../api/hooks.ts';
+import { useCorrections, useExams, usePracticeStatus, useProgress } from '../api/hooks.ts';
 import { ERA_LABELS } from '../api/types.ts';
+import { ExtraPracticeCta, practiceAction } from '../components/ExtraPracticeCta.tsx';
 import {
   ActionButton,
   AsyncBoundary,
@@ -25,6 +26,10 @@ export function HomeScreen(): JSX.Element {
   const exams = useExams(true);
   const progress = useProgress(true);
   const corrections = useCorrections(true);
+  // 조회만 한다. 오늘 학습 완료 여부와 추가 연습 버튼 상태를 여기서 얻는다.
+  const practice = usePracticeStatus(true);
+  const dailyCompleted = practice.data?.dailyCompleted === true;
+  const practiceAvailable = practiceAction(practice.data).type !== 'none';
 
   useEffect(() => {
     trackScreen('home');
@@ -92,9 +97,15 @@ export function HomeScreen(): JSX.Element {
                       <h2 style={{ fontSize: 18, fontWeight: 700, margin: '0 0 4px' }}>
                         오늘의 5문제
                       </h2>
-                      <p style={{ color: '#4e5968', fontSize: 14, margin: 0 }}>
-                        틀린 시대는 자동으로 다시 나와요.
-                      </p>
+                      {dailyCompleted ? (
+                        <p style={{ margin: 0 }}>
+                          <StatusTag tone="correct">오늘 학습 완료</StatusTag>
+                        </p>
+                      ) : (
+                        <p style={{ color: '#4e5968', fontSize: 14, margin: 0 }}>
+                          틀린 시대는 자동으로 다시 나와요.
+                        </p>
+                      )}
                     </div>
                   </Section>
 
@@ -160,14 +171,26 @@ export function HomeScreen(): JSX.Element {
                   <div style={{ flex: 1 }} />
                   <UnofficialNotice compact />
                   <BottomCta>
-                    <ActionButton
-                      onClick={() => {
-                        trackClick('start_daily_study');
-                        void navigate('/study');
-                      }}
-                    >
-                      오늘 5문제 풀기
-                    </ActionButton>
+                    {dailyCompleted ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <ExtraPracticeCta />
+                        <ActionButton
+                          variant={practiceAvailable ? 'secondary' : 'primary'}
+                          onClick={() => void navigate('/result')}
+                        >
+                          오늘 결과 보기
+                        </ActionButton>
+                      </div>
+                    ) : (
+                      <ActionButton
+                        onClick={() => {
+                          trackClick('start_daily_study');
+                          void navigate('/study');
+                        }}
+                      >
+                        오늘 5문제 풀기
+                      </ActionButton>
+                    )}
                   </BottomCta>
                 </>
               )}

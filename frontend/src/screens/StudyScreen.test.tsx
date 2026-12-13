@@ -51,6 +51,7 @@ const session: SessionResponse = {
   session: {
     id: 'session-1',
     studyDate: '2026-08-23',
+    practiceRound: 0,
     completedAt: null,
     score: null,
     createdAt: '2026-08-23T00:00:00.000Z',

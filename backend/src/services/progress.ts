@@ -88,7 +88,14 @@ async function loadRecentDays(userId: string, now: Date): Promise<DailyRecord[]>
       score: studySessions.score,
     })
     .from(studySessions)
-    .where(and(eq(studySessions.userId, userId), gte(studySessions.studyDate, from)))
+    .where(
+      and(
+        eq(studySessions.userId, userId),
+        gte(studySessions.studyDate, from),
+        // 최근 기록은 날짜별 오늘 학습만 보여준다. 추가 연습은 숭련도에만 반영된다.
+        eq(studySessions.practiceRound, 0),
+      ),
+    )
     .orderBy(desc(studySessions.studyDate));
 
   // 세션마다 따로 세면 N+1 이 된다. 한 번에 묶어서 센다.
