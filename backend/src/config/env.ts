@@ -112,7 +112,8 @@ const envSchema = z.object({
   // -------------------------------------------------------------------------
 
   /**
-   * 앱 바로 앞의 신뢰 프록시 단수. Render 1단, cloudflared 1단.
+   * 앱 바로 앞의 신뢰 프록시 단수. Render 3단(Cloudflare + 내부 프록시 2, 2026-12-13 실측),
+   * 같은 호스트의 리버스 프록시 하나(Caddy·cloudflared)는 1단.
    * 0 이면 X-Forwarded-For 를 읽지 않는다. staging·production 은 반드시 명시한다.
    */
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(3).optional(),
