@@ -9,10 +9,18 @@ on:
   push:
     branches: [main, develop]
   pull_request:
+  # develop 에서 수동 실행하면 검사 후 백엔드를 변경 여부와 상관없이 다시 배포한다.
+  workflow_dispatch:
+    inputs:
+      force_deploy:
+        description: '백엔드 변경이 없어도 서울 운영에 다시 배포'
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # push 실행은 취소하지 않는다. 배포 도중 끊기면 안 되기 때문이다(PR만 최신 것으로 교체).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -170,3 +178,52 @@ jobs:
             git status --porcelain backend/migrations backend/journal-migrations
             exit 1
           fi
+
+  # 서울 VPS 운영 백엔드 자동 배포. develop push(또는 develop 수동 실행)에서 위 검사가 모두 통과한 뒤에만 돈다.
+  # 배포 키는 VPS에서 강제 명령(deploy-gate.sh)으로 묶여 커밋 번호만 보낼 수 있다. 서버가 공개 저장소에서
+  # 그 커밋을 직접 받아 develop 에 있는지 확인하고, 백엔드 변경이 있을 때만 이미지를 빌드해 교체한다.
+  # 새 이미지가 healthy 가 아니면 서버가 직전 이미지로 자동 복귀한다.
+  deploy:
+    name: deploy backend (서울 운영)
+    needs: [verify, build, migrations]
+    if: >-
+      github.ref == 'refs/heads/develop' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: 배포 키 준비
+        env:
+          DEPLOY_KEY: ${{ secrets.H5_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.H5_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/h5deploy
+          chmod 600 ~/.ssh/h5deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: 서울 VPS 배포
+        env:
+          HOST: ${{ secrets.H5_DEPLOY_HOST }}
+          ACTION: ${{ inputs.force_deploy && 'deploy-force' || 'deploy' }}
+        run: |
+          ssh -i ~/.ssh/h5deploy -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=30 -o ServerAliveInterval=30 "root@$HOST" "$ACTION $GITHUB_SHA"
+
+      - name: 공개 주소 상태 확인
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS --max-time 10 https://hanguksa-api.linkfilebox.com/health/ready; then echo; exit 0; fi
+            sleep 10
+          done
+          echo "::error::배포 후 https://hanguksa-api.linkfilebox.com/health/ready 가 200 이 아닙니다."
+          exit 1
+
+      - name: 배포 키 지우기
+        if: always()
+        run: rm -f ~/.ssh/h5deploy
