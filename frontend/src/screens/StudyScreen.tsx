@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
 import { useStudySession, useSubmitAnswer, type StudyKind } from '../api/hooks.ts';
@@ -46,6 +46,10 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
 
   const sessionId = session.data?.session.id;
   const submitAnswer = useSubmitAnswer(sessionId, kind);
+  const promptRef = useRef<HTMLHeadingElement>(null);
+  const explanationRef = useRef<HTMLDivElement>(null);
+  const shownCursorRef = useRef(cursor);
+  const justGraded = submitAnswer.data != null;
 
   useEffect(() => {
     trackScreen(isPractice ? 'extra_practice' : 'study');
@@ -81,6 +85,24 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
       trackOperational('voided_question_seen', { slot_index: current.slotIndex });
     }
   }, [current]);
+
+  // 채점 직후 해설이 선택지 아래로 밀려 화면 밖에 있으면 읽지 않고 넘기기 쉽다.
+  // 해설을 화면 안으로 가져오고, 스크린리더가 채점 결과부터 읽도록 포커스를 옮긴다.
+  useEffect(() => {
+    const box = explanationRef.current;
+    if (!justGraded || box == null) return;
+    box.focus({ preventScroll: true });
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    box.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+  }, [justGraded]);
+
+  // 다음 문제로 넘어가면 해설을 읽던 스크롤 위치가 아니라 새 문제의 처음에서 시작한다.
+  useEffect(() => {
+    if (shownCursorRef.current === cursor) return;
+    shownCursorRef.current = cursor;
+    (document.scrollingElement ?? document.documentElement).scrollTop = 0;
+    promptRef.current?.focus({ preventScroll: true });
+  }, [cursor]);
 
   const remaining = items.filter((item) => !item.voided && !item.answered).length;
 
@@ -261,11 +283,14 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                     </div>
 
                     <h1
+                      ref={promptRef}
+                      tabIndex={-1}
                       style={{
                         fontSize: 19,
                         fontWeight: 700,
                         lineHeight: 1.5,
                         margin: '12px 0 20px',
+                        outline: 'none',
                       }}
                     >
                       {current.prompt}
@@ -340,11 +365,16 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
 
                 {showExplanation && !current.voided && (
                   <div
+                    ref={explanationRef}
+                    tabIndex={-1}
                     style={{
                       marginTop: 20,
                       padding: 16,
                       borderRadius: 12,
                       background: '#f9fafb',
+                      outline: 'none',
+                      // 하단 고정 버튼에 해설 끝이 가리지 않게 여유를 둔다.
+                      scrollMarginBottom: 96,
                     }}
                   >
                     <StatusTag tone={isCorrect === true ? 'correct' : 'wrong'}>
@@ -362,7 +392,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                       {explanation}
                     </p>
                     {answer?.memoryKeyword != null && (
-                      <p style={{ margin: '12px 0 0', fontSize: 14, color: '#6b7684' }}>
+                      <p style={{ margin: '12px 0 0', fontSize: 14, color: '#4e5968' }}>
                         기억 키워드 · {answer.memoryKeyword}
                       </p>
                     )}

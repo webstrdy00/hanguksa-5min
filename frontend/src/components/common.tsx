@@ -1,4 +1,4 @@
-import type { PropsWithChildren, ReactNode } from 'react';
+import { useEffect, useRef, type PropsWithChildren, type ReactNode } from 'react';
 import { ApiError, NetworkError, ResponseFormatError } from '../api/client.ts';
 import { AuthInitializationError } from '../auth/errors.ts';
 
@@ -165,7 +165,7 @@ export function UnofficialNotice({ compact = false }: { compact?: boolean }): JS
         padding: compact ? 0 : '12px 14px',
         borderRadius: 8,
         background: compact ? 'transparent' : '#f2f4f6',
-        color: '#6b7684',
+        color: compact ? '#6b7684' : '#4e5968',
         fontSize: 13,
         lineHeight: 1.5,
       }}
@@ -189,7 +189,7 @@ export function SettingsScreenNotice(): JSX.Element {
         padding: 14,
         borderRadius: 12,
         background: '#f2f4f6',
-        color: '#6b7684',
+        color: '#4e5968',
         fontSize: 13,
         lineHeight: 1.7,
       }}
@@ -228,6 +228,9 @@ export function StatusTag({
         color: style.color,
         fontSize: 13,
         fontWeight: 600,
+        // 좁은 줄에서 태그가 "꺼/짐"처럼 세로로 접히지 않게 한다.
+        whiteSpace: 'nowrap',
+        flexShrink: 0,
       }}
     >
       <span aria-hidden="true">{style.mark}</span>
@@ -291,6 +294,110 @@ export function BottomCta({ children }: PropsWithChildren): JSX.Element {
       }}
     >
       {children}
+    </div>
+  );
+}
+
+const FOCUSABLE =
+  'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * 하단 시트 모달.
+ *
+ * 열리면 포커스를 시트로 옮기고, Tab 은 시트 안에서만 돈다. Escape 로 닫고,
+ * 닫히면 연 버튼으로 포커스를 돌려준다. 뒤 화면은 스크롤되지 않는다 (공통 05 §3).
+ * `onDismiss` 가 null 이면 처리 중이라 닫지 않는다.
+ */
+export function BottomSheetDialog({
+  label,
+  onDismiss,
+  maxHeight = '80dvh',
+  children,
+}: PropsWithChildren<{
+  label: string;
+  onDismiss: (() => void) | null;
+  maxHeight?: string;
+}>): JSX.Element {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const dismissRef = useRef(onDismiss);
+
+  useEffect(() => {
+    dismissRef.current = onDismiss;
+  }, [onDismiss]);
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    panel?.focus();
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (panel == null) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        dismissRef.current?.();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const focusables = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (first == null || last == null) {
+        event.preventDefault();
+        panel.focus();
+      } else if (!panel.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && (active === first || active === panel)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      if (opener?.isConnected === true) opener.focus();
+    };
+  }, []);
+
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(0,0,0,0.4)',
+        display: 'flex',
+        alignItems: 'flex-end',
+        zIndex: 100,
+      }}
+    >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        tabIndex={-1}
+        style={{
+          width: '100%',
+          background: '#fff',
+          borderTopLeftRadius: 20,
+          borderTopRightRadius: 20,
+          padding: '20px 20px calc(env(safe-area-inset-bottom, 0px) + 20px)',
+          maxHeight,
+          overflowY: 'auto',
+          outline: 'none',
+        }}
+      >
+        {children}
+      </div>
     </div>
   );
 }

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PracticeStatus, SessionResponse } from '../api/types.ts';
-import { practiceAction } from '../components/ExtraPracticeCta.tsx';
+import { practiceAction } from '../components/practice-action.ts';
 import { HomeScreen } from './HomeScreen.tsx';
 import { ResultScreen } from './ResultScreen.tsx';
 import { StudyScreen } from './StudyScreen.tsx';

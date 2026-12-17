@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { trackClick, trackScreen } from '../analytics/events.ts';
 import { useCorrections, useExams, usePracticeStatus, useProgress } from '../api/hooks.ts';
 import { ERA_LABELS } from '../api/types.ts';
-import { ExtraPracticeCta, practiceAction } from '../components/ExtraPracticeCta.tsx';
+import { ExtraPracticeCta } from '../components/ExtraPracticeCta.tsx';
+import { practiceAction } from '../components/practice-action.ts';
 import {
   ActionButton,
   AsyncBoundary,
@@ -121,13 +122,13 @@ export function HomeScreen(): JSX.Element {
                           }}
                         >
                           <div style={{ padding: 16, borderRadius: 12, background: '#f9fafb' }}>
-                            <dt style={{ color: '#6b7684', fontSize: 13 }}>연속 학습</dt>
+                            <dt style={{ color: '#4e5968', fontSize: 13 }}>연속 학습</dt>
                             <dd style={{ margin: '4px 0 0', fontSize: 20, fontWeight: 700 }}>
                               {stats.streak.days}일
                             </dd>
                           </div>
                           <div style={{ padding: 16, borderRadius: 12, background: '#f9fafb' }}>
-                            <dt style={{ color: '#6b7684', fontSize: 13 }}>취약 시대</dt>
+                            <dt style={{ color: '#4e5968', fontSize: 13 }}>취약 시대</dt>
                             <dd style={{ margin: '4px 0 0', fontSize: 15, fontWeight: 600 }}>
                               {stats.summary.weakEras.length === 0
                                 ? '아직 없어요'

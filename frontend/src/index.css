@@ -39,5 +39,6 @@ body {
   -webkit-text-size-adjust: 100%;
   /* 한국어는 어절 단위로 줄을 바꾼다("서비/스예요" 방지). 긴 토큰은 칸을 넘치지 않게 자른다. */
   word-break: keep-all;
-  overflow-wrap: anywhere;
+  /* anywhere 는 최소 폭을 글자 단위로 줄여 flex 안 글을 세로로 접는다. */
+  overflow-wrap: break-word;
 }

@@ -13,7 +13,8 @@ import {
 } from '../analytics/completion.ts';
 import { trackScreen } from '../analytics/events.ts';
 import { ERA_LABELS } from '../api/types.ts';
-import { ExtraPracticeCta, practiceAction } from '../components/ExtraPracticeCta.tsx';
+import { ExtraPracticeCta } from '../components/ExtraPracticeCta.tsx';
+import { practiceAction } from '../components/practice-action.ts';
 import {
   ActionButton,
   AsyncBoundary,
@@ -184,12 +185,15 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
             <>
               <Section>
                 <div style={{ paddingTop: 40, textAlign: 'center' }}>
-                  <p style={{ color: '#6b7684', fontSize: 15, margin: '0 0 8px' }}>
+                  {/* 스크린리더가 화면 제목으로 찾을 수 있게 제목 요소로 둔다. */}
+                  <h1
+                    style={{ color: '#6b7684', fontSize: 15, fontWeight: 400, margin: '0 0 8px' }}
+                  >
                     {isPractice ? `추가 연습 ${data.session.practiceRound}회 결과` : '오늘의 결과'}
-                  </p>
+                  </h1>
                   <p style={{ fontSize: 40, fontWeight: 800, margin: 0, lineHeight: 1.1 }}>
                     {score}
-                    <span style={{ fontSize: 22, color: '#8b95a1' }}> / {validCount}</span>
+                    <span style={{ fontSize: 22, color: '#6b7684' }}> / {validCount}</span>
                   </p>
                   {validCount === 0 && (
                     <>

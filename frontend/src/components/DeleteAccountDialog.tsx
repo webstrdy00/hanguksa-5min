@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ApiError, request, setAccessToken } from '../api/client.ts';
-import { ActionButton, ErrorState, MIN_TOUCH_SIZE } from './common.tsx';
+import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './common.tsx';
 
 /**
  * 계정 삭제 확인 (공통 04 §5, 09 §6).
@@ -51,108 +51,89 @@ export function DeleteAccountDialog({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="계정 삭제"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(0,0,0,0.4)',
-        display: 'flex',
-        alignItems: 'flex-end',
-        zIndex: 100,
-      }}
+    <BottomSheetDialog
+      label="계정 삭제"
+      // 접수 후에는 토큰이 없어 설정 화면으로 돌아갈 수 없다. 닫기도 첫 화면으로 보낸다.
+      onDismiss={pending ? null : jobId != null ? onDone : onClose}
+      maxHeight="85dvh"
     >
-      <div
-        style={{
-          width: '100%',
-          background: '#fff',
-          borderTopLeftRadius: 20,
-          borderTopRightRadius: 20,
-          padding: '20px 20px calc(env(safe-area-inset-bottom, 0px) + 20px)',
-          maxHeight: '85dvh',
-          overflowY: 'auto',
-        }}
-      >
-        {jobId != null ? (
-          <>
-            <h2 style={{ fontSize: 18, margin: '0 0 8px' }}>삭제 요청을 접수했어요</h2>
-            <p style={{ color: '#4e5968', fontSize: 14, lineHeight: 1.6, margin: '0 0 16px' }}>
-              학습 기록과 알림 설정은 순차적으로 지워져요.
-              <br />
-              백업에 남은 사본은 보관 주기가 끝나면 함께 사라져요.
-            </p>
-            <p
+      {jobId != null ? (
+        <>
+          <h2 style={{ fontSize: 18, margin: '0 0 8px' }}>삭제 요청을 접수했어요</h2>
+          <p style={{ color: '#4e5968', fontSize: 14, lineHeight: 1.6, margin: '0 0 16px' }}>
+            학습 기록과 알림 설정은 순차적으로 지워져요.
+            <br />
+            백업에 남은 사본은 보관 주기가 끝나면 함께 사라져요.
+          </p>
+          <p
+            style={{
+              margin: '0 0 20px',
+              padding: 12,
+              borderRadius: 10,
+              background: '#f9fafb',
+              fontSize: 12,
+              color: '#6b7684',
+              wordBreak: 'break-all',
+            }}
+          >
+            처리 번호 · {jobId}
+          </p>
+          <ActionButton onClick={onDone}>확인</ActionButton>
+        </>
+      ) : (
+        <>
+          <h2 style={{ fontSize: 18, margin: '0 0 8px' }}>정말 삭제할까요?</h2>
+          <ul
+            style={{
+              margin: '0 0 16px',
+              paddingLeft: 18,
+              color: '#4e5968',
+              fontSize: 14,
+              lineHeight: 1.8,
+            }}
+          >
+            <li>학습 기록, 오답노트, 연속 학습일이 모두 사라져요.</li>
+            <li>알림 발송 대상에서도 제외돼요.</li>
+            <li>되돌릴 수 없어요.</li>
+          </ul>
+
+          <label style={{ display: 'block', fontSize: 14, marginBottom: 16 }}>
+            계속하려면 <strong>{CONFIRM_PHRASE}</strong> 를 입력해주세요
+            <input
+              type="text"
+              value={confirm}
+              onChange={(event) => setConfirm(event.target.value)}
+              autoComplete="off"
               style={{
-                margin: '0 0 20px',
-                padding: 12,
-                borderRadius: 10,
-                background: '#f9fafb',
-                fontSize: 12,
-                color: '#6b7684',
-                wordBreak: 'break-all',
+                width: '100%',
+                minHeight: MIN_TOUCH_SIZE,
+                marginTop: 6,
+                padding: '0 12px',
+                borderRadius: 8,
+                border: '1px solid #d1d6db',
+                fontSize: 16,
+                boxSizing: 'border-box',
               }}
+            />
+          </label>
+
+          {error != null && <ErrorState error={error} />}
+
+          <div style={{ display: 'flex', gap: 8 }}>
+            <ActionButton variant="secondary" onClick={onClose}>
+              취소
+            </ActionButton>
+            <ActionButton
+              onClick={() => void submit()}
+              disabled={confirm !== CONFIRM_PHRASE}
+              pending={pending}
+              pendingLabel="처리하고 있어요"
             >
-              처리 번호 · {jobId}
-            </p>
-            <ActionButton onClick={onDone}>확인</ActionButton>
-          </>
-        ) : (
-          <>
-            <h2 style={{ fontSize: 18, margin: '0 0 8px' }}>정말 삭제할까요?</h2>
-            <ul
-              style={{
-                margin: '0 0 16px',
-                paddingLeft: 18,
-                color: '#4e5968',
-                fontSize: 14,
-                lineHeight: 1.8,
-              }}
-            >
-              <li>학습 기록, 오답노트, 연속 학습일이 모두 사라져요.</li>
-              <li>알림 발송 대상에서도 제외돼요.</li>
-              <li>되돌릴 수 없어요.</li>
-            </ul>
-
-            <label style={{ display: 'block', fontSize: 14, marginBottom: 16 }}>
-              계속하려면 <strong>{CONFIRM_PHRASE}</strong> 를 입력해주세요
-              <input
-                type="text"
-                value={confirm}
-                onChange={(event) => setConfirm(event.target.value)}
-                autoComplete="off"
-                style={{
-                  width: '100%',
-                  minHeight: MIN_TOUCH_SIZE,
-                  marginTop: 6,
-                  padding: '0 12px',
-                  borderRadius: 8,
-                  border: '1px solid #d1d6db',
-                  fontSize: 16,
-                  boxSizing: 'border-box',
-                }}
-              />
-            </label>
-
-            {error != null && <ErrorState error={error} />}
-
-            <div style={{ display: 'flex', gap: 8 }}>
-              <ActionButton variant="secondary" onClick={onClose}>
-                취소
-              </ActionButton>
-              <ActionButton
-                onClick={() => void submit()}
-                disabled={confirm !== CONFIRM_PHRASE}
-                pending={pending}
-                pendingLabel="처리하고 있어요"
-              >
-                삭제하기
-              </ActionButton>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+              삭제하기
+            </ActionButton>
+          </div>
+        </>
+      )}
+    </BottomSheetDialog>
   );
 }

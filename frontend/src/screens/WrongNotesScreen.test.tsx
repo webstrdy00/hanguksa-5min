@@ -65,3 +65,32 @@ it.each([0, 4])('서버가 알려준 선택지 %i를 정답·나머지 보기와
   expect(screen.getByText('보기 다 (정답)')).toBeTruthy();
   client.clear();
 });
+
+it('시대 필터로 비었을 때는 그 시대 기준으로 안내하고 전체 시대로 되돌린다', async () => {
+  vi.stubEnv('VITE_API_BASE_URL', 'http://test.local');
+  const requested: string[] = [];
+  vi.stubGlobal('fetch', (input: string) => {
+    requested.push(String(input));
+    return Promise.resolve(Response.json({ items: [], page: 1, limit: 50, total: 0 }));
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <WrongNotesScreen />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('틀린 문항이 없어요')).toBeTruthy();
+
+  await userEvent.click(screen.getByRole('button', { name: '현대' }));
+  expect(await screen.findByText('현대 시대에 틀린 문항이 없어요')).toBeTruthy();
+  expect(requested[requested.length - 1]).toContain('era=modern');
+
+  await userEvent.click(screen.getByRole('button', { name: '전체 시대 보기' }));
+  expect(await screen.findByText('틀린 문항이 없어요')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '전체 시대' }).getAttribute('aria-pressed')).toBe(
+    'true',
+  );
+  client.clear();
+});

@@ -20,6 +20,13 @@ if (typeof globalThis.matchMedia !== 'function') {
   });
 }
 
+if (typeof Element.prototype.scrollIntoView !== 'function') {
+  Object.defineProperty(Element.prototype, 'scrollIntoView', {
+    writable: true,
+    value: () => undefined,
+  });
+}
+
 if (typeof globalThis.scrollTo !== 'function') {
   Object.defineProperty(globalThis, 'scrollTo', { writable: true, value: () => undefined });
 }

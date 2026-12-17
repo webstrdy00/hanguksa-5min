@@ -89,7 +89,7 @@ export function ProgressScreen(): JSX.Element {
                     >
                       {day.completed ? (day.score ?? 0) : ''}
                     </div>
-                    <span style={{ fontSize: 11, color: '#8b95a1' }}>
+                    <span aria-hidden="true" style={{ fontSize: 12, color: '#6b7684' }}>
                       {day.studyDate.slice(8)}일
                     </span>
                     <span className="sr-only">
@@ -118,7 +118,7 @@ export function ProgressScreen(): JSX.Element {
 function SummaryCard({ label, value }: { label: string; value: string }): JSX.Element {
   return (
     <div style={{ padding: 16, borderRadius: 12, background: '#f9fafb' }}>
-      <p style={{ color: '#6b7684', fontSize: 13, margin: 0 }}>{label}</p>
+      <p style={{ color: '#4e5968', fontSize: 13, margin: 0 }}>{label}</p>
       <p style={{ margin: '4px 0 0', fontSize: 20, fontWeight: 700 }}>{value}</p>
     </div>
   );
@@ -142,7 +142,7 @@ function EraRow({ era }: { era: EraProgress }): JSX.Element {
       <span style={{ fontSize: 15, fontWeight: 600 }}>{label}</span>
 
       <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ fontSize: 13, color: '#8b95a1' }}>{era.seenCount}문항</span>
+        <span style={{ fontSize: 13, color: '#6b7684' }}>{era.seenCount}문항</span>
         {insufficient ? (
           // 07 §3: 표본이 적으면 퍼센트를 만들어 보여주지 않는다.
           <StatusTag tone="neutral">데이터 부족</StatusTag>

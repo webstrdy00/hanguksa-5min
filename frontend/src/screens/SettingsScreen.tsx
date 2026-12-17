@@ -97,7 +97,7 @@ export function SettingsScreen(): JSX.Element {
                 }}
               >
                 {notice.message}
-                <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: '#8b95a1' }}>
+                <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: '#6b7684' }}>
                   {notice.publishedAt.slice(0, 10)}
                 </span>
               </li>

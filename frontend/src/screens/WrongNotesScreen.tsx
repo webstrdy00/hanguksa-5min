@@ -92,7 +92,18 @@ export function WrongNotesScreen(): JSX.Element {
         query={notes}
         loadingLabel="오답을 불러오고 있어요"
         empty={(data) =>
-          data.items.length === 0 ? (
+          data.items.length === 0 && era != null ? (
+            // 필터 때문에 비었는데 "아직 없어요"라고 하면 기록이 사라진 것처럼 보인다.
+            <EmptyState
+              title={`${ERA_LABELS[era] ?? era} 시대에 ${tab === 'reviewed' ? '복습한' : '틀린'} 문항이 없어요`}
+              description="다른 시대를 고르거나 전체 시대로 볼 수 있어요."
+              action={
+                <ActionButton variant="secondary" onClick={() => setEra(null)}>
+                  전체 시대 보기
+                </ActionButton>
+              }
+            />
+          ) : data.items.length === 0 ? (
             <EmptyState
               title={tab === 'reviewed' ? '복습한 문항이 아직 없어요' : '틀린 문항이 없어요'}
               description={
@@ -140,7 +151,7 @@ function FilterChip({
       onClick={onClick}
       style={{
         flexShrink: 0,
-        minHeight: 36,
+        minHeight: MIN_TOUCH_SIZE,
         padding: '0 12px',
         borderRadius: 999,
         border: `1px solid ${active ? '#3182f6' : '#e5e8eb'}`,

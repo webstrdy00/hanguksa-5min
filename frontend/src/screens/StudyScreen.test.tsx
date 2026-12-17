@@ -248,6 +248,25 @@ describe('StudyScreen', () => {
     ]);
   });
 
+  it('채점되면 해설을 화면에 들여오고, 다음 문제는 문제 제목부터 시작한다', async () => {
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
+    mockFetch((url) => (url.includes('/answer') ? answerResponse : session));
+    renderScreen();
+    await screen.findByText('문항 0 입니다');
+    await userEvent.click(screen.getAllByRole('radio')[1]!);
+    await userEvent.click(screen.getByRole('button', { name: '답 제출하기' }));
+
+    const explanation = await screen.findByText('정답 근거 해설입니다');
+    // 포커스는 채점 결과와 해설을 담은 상자로 간다. 스크린리더가 결과부터 읽는다.
+    await waitFor(() => expect(document.activeElement?.contains(explanation)).toBe(true));
+    expect(scrolled).toHaveBeenCalledWith(expect.objectContaining({ block: 'nearest' }));
+
+    await userEvent.click(screen.getByRole('button', { name: '다음 문제' }));
+    const prompt = await screen.findByRole('heading', { name: '문항 1 입니다' });
+    expect(document.activeElement).toBe(prompt);
+    scrolled.mockRestore();
+  });
+
   it.each([
     { status: 409, strict: false },
     { status: 422, strict: false },
