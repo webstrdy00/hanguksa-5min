@@ -56,7 +56,8 @@ export function useExams(enabled: boolean): UseQueryResult<ExamsResponse, unknow
 export function useUpdateGoal(): UseMutationResult<
   { goal: ExamsResponse['goal'] },
   unknown,
-  { targetGrade?: number; targetExamId?: string }
+  // targetExamId: null 은 목표 회차를 비운다(회차는 나중에 고르기).
+  { targetGrade?: number; targetExamId?: string | null }
 > {
   const client = useQueryClient();
 

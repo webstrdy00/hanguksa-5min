@@ -197,6 +197,71 @@ describe('PATCH /v1/profile/goal', () => {
       true,
     );
   });
+
+  it('회차는 나중에 고르기로 하면 회차 미정으로 학습을 막지 않는다 (§9 #20)', async () => {
+    const token = await userToken('anon-goal-later');
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/v1/profile/goal',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { targetGrade: 3, targetExamId: null },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json<{ goal: unknown }>().goal).toEqual({
+      targetGrade: 3,
+      exam: null,
+      needsReselection: false,
+    });
+  });
+
+  it('만료된 목표 회차를 비우면 급수는 남기고 회차 미정이 된다', async () => {
+    const examId = await seedExam(80, kstDatePlus(5));
+    const token = await userToken('anon-goal-clear');
+    const headers = { authorization: `Bearer ${token}` };
+
+    await app.inject({
+      method: 'PATCH',
+      url: '/v1/profile/goal',
+      headers,
+      payload: { targetGrade: 1, targetExamId: examId },
+    });
+    await sql`update exam_schedules set status = 'cancelled' where id = ${examId}`;
+
+    const cleared = await app.inject({
+      method: 'PATCH',
+      url: '/v1/profile/goal',
+      headers,
+      payload: { targetExamId: null },
+    });
+    expect(cleared.statusCode).toBe(200);
+
+    const response = await app.inject({ method: 'GET', url: '/v1/exams', headers });
+    expect(response.json<{ goal: unknown }>().goal).toEqual({
+      targetGrade: 1,
+      exam: null,
+      needsReselection: false,
+    });
+    // 목표 회차만 비운다. 회차 일정 자체는 그대로다.
+    const [exam] = await sql<{ status: string }[]>`
+      select status from exam_schedules where id = ${examId}
+    `;
+    expect(exam?.status).toBe('cancelled');
+  });
+
+  it('바꿀 항목이 없으면 400 이다', async () => {
+    const token = await userToken('anon-goal-empty');
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/v1/profile/goal',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {},
+    });
+
+    expect(response.statusCode).toBe(400);
+  });
 });
 
 describe('관리자 인증 경계 (공통 04 §2)', () => {

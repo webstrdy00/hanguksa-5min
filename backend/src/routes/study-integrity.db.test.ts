@@ -42,6 +42,7 @@ interface DailyProgress {
   completed: boolean;
   answeredCount: number;
   validCount: number;
+  yesterdayClosed: boolean;
 }
 
 interface PracticeStatus {
@@ -281,6 +282,8 @@ describe('자정 유예창 (09 §1)', () => {
       completed: false,
       answeredCount: 2,
       validCount: 5,
+      // 아직 마칠 수 있으니 마감 안내는 없다.
+      yesterdayClosed: false,
     });
 
     await answerSlots(resumed, [2, 3, 4], () => true);
@@ -313,10 +316,41 @@ describe('자정 유예창 (09 §1)', () => {
     await answerSlots(session, [0], () => true);
 
     await at(GRACE_END);
+    // 홈은 오늘 학습을 시작하기 전에도 어제 학습이 마감됐다고 알릴 수 있다 (§9 #21).
+    expect((await getPractice()).daily).toEqual({
+      started: false,
+      carriedOver: false,
+      completed: false,
+      answeredCount: 0,
+      validCount: 0,
+      yesterdayClosed: true,
+    });
+
     const today = await startToday();
     expect(today.session.id).not.toBe(session.session.id);
     expect(today.session.studyDate).toBe('2026-08-18');
-    expect((await getPractice()).daily).toMatchObject({ carriedOver: false, started: true });
+    expect((await getPractice()).daily).toMatchObject({
+      carriedOver: false,
+      started: true,
+      yesterdayClosed: true,
+    });
+
+    // 마감된 전날 세션에는 더 답할 수 없다.
+    const late = await answer(session.session.id, session.items[1]!.questionRevisionId, 0);
+    expect(late.statusCode).toBe(409);
+  });
+
+  it('어제 학습을 마쳤거나 시작하지 않았으면 마감 안내가 없다', async () => {
+    await at(GRACE_END);
+    expect((await getPractice()).daily.yesterdayClosed).toBe(false);
+
+    await at(BEFORE_MIDNIGHT);
+    const session = await startToday();
+    await answerSlots(session, [0, 1, 2, 3, 4], () => true);
+    expect((await complete(session.session.id)).statusCode).toBe(200);
+
+    await at(GRACE_END);
+    expect((await getPractice()).daily.yesterdayClosed).toBe(false);
   });
 
   it('이미 마친 전날 세션은 00:30 에도 잇지 않는다', async () => {

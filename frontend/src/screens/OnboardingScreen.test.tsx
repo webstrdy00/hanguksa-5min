@@ -93,13 +93,30 @@ const goalExam = {
 
 function renderGoalChange(goal: ExamsResponse['goal'], onPatch: (body: unknown) => void): void {
   vi.stubEnv('VITE_API_BASE_URL', 'http://test.local');
-  const response: ExamsResponse = { today: '2026-12-13', exams: [goalExam], goal };
+  let current = goal;
   vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
     if (String(input).includes('/profile/goal')) {
-      onPatch(JSON.parse(String(init?.body)));
-      return Promise.resolve(Response.json({ goal: { ...goal, targetGrade: 3 } }));
+      const body = JSON.parse(String(init?.body)) as {
+        targetGrade?: number;
+        targetExamId?: string | null;
+      };
+      onPatch(body);
+      // MOCK: 서버처럼 저장한 목표를 돌려주고 이후 재조회에도 같은 목표를 낸다.
+      current = {
+        targetGrade: body.targetGrade ?? current.targetGrade,
+        exam:
+          body.targetExamId === null
+            ? null
+            : body.targetExamId === undefined
+              ? current.exam
+              : goalExam,
+        needsReselection: false,
+      };
+      return Promise.resolve(Response.json({ goal: current }));
     }
-    return Promise.resolve(Response.json(response));
+    return Promise.resolve(
+      Response.json({ today: '2026-12-13', exams: [goalExam], goal: current }),
+    );
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -139,6 +156,58 @@ it('만료된 목표는 회차를 미리 고르지 않고 다시 고르게 한�
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '목표 저장하기' }).disabled).toBe(
     true,
   );
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: /나중에 고를게요/ }).checked).toBe(
+    false,
+  );
+});
+
+const LATER_OPTION = { name: /회차는 나중에 고를게요/ };
+
+it('첫 목표는 회차를 나중에 고르기로 하고 바로 시작할 수 있다 (§9 #20)', async () => {
+  const patches: unknown[] = [];
+  renderGoalChange({ targetGrade: null, exam: null, needsReselection: true }, (body) =>
+    patches.push(body),
+  );
+
+  await userEvent.click(await screen.findByRole('radio', { name: /심화 2급/ }));
+  // 회차를 어느 쪽으로도 고르지 않았으면 시작하지 않는다. 선택은 사용자 몫이다.
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '바로 시작하기' }).disabled).toBe(
+    true,
+  );
+  await userEvent.click(screen.getByRole('radio', LATER_OPTION));
+  await userEvent.click(screen.getByRole('button', { name: '바로 시작하기' }));
+
+  expect(await screen.findByRole('heading', { name: '테스트 홈' })).toBeTruthy();
+  expect(patches).toEqual([{ targetGrade: 2, targetExamId: null }]);
+});
+
+it('만료된 목표도 회차를 비우고 급수만으로 이어 갈 수 있다', async () => {
+  const patches: unknown[] = [];
+  renderGoalChange(
+    { targetGrade: 1, exam: { ...goalExam, id: 'old', selectable: false }, needsReselection: true },
+    (body) => patches.push(body),
+  );
+
+  await userEvent.click(await screen.findByRole('radio', LATER_OPTION));
+  await userEvent.click(screen.getByRole('button', { name: '목표 저장하기' }));
+
+  expect(await screen.findByRole('heading', { name: '테스트 홈' })).toBeTruthy();
+  expect(patches).toEqual([{ targetGrade: 1, targetExamId: null }]);
+});
+
+it('회차를 나중에 고르기로 한 목표는 그 선택을 미리 골라 두고 회차를 고를 수 있다', async () => {
+  const patches: unknown[] = [];
+  renderGoalChange({ targetGrade: 2, exam: null, needsReselection: false }, (body) =>
+    patches.push(body),
+  );
+
+  expect(await screen.findByRole('heading', { name: '목표를 바꿀 수 있어요' })).toBeTruthy();
+  expect(screen.getByRole<HTMLInputElement>('radio', LATER_OPTION).checked).toBe(true);
+
+  await userEvent.click(screen.getByRole('radio', { name: /제82회 심화/ }));
+  await userEvent.click(screen.getByRole('button', { name: '목표 저장하기' }));
+  expect(await screen.findByRole('heading', { name: '테스트 홈' })).toBeTruthy();
+  expect(patches).toEqual([{ targetGrade: 2, targetExamId: 'exam-2' }]);
 });
 
 function renderExamsResult(path: string, respond: () => Response): void {
@@ -185,6 +254,14 @@ it('고를 회차가 정말 없으면 알림을 약속하지 않고 이 화면�
   expect(screen.getByText('공식 일정이 올라오면 이 화면에서 고를 수 있어요.')).toBeTruthy();
   expect(screen.queryByText(/알려드릴게요/)).toBeNull();
   expect(screen.queryByText('시험 일정을 불러오지 못했어요')).toBeNull();
+  // 남은 선택지는 나중에 고르기뿐이라 미리 골라 둔다. 급수만 고르면 시작할 수 있다.
+  expect(
+    screen.getByRole<HTMLInputElement>('radio', { name: /회차는 나중에 고를게요/ }).checked,
+  ).toBe(true);
+  await userEvent.click(screen.getByRole('radio', { name: /심화 3급/ }));
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '바로 시작하기' }).disabled).toBe(
+    false,
+  );
 });
 
 it('첫 화면에서 일정 조회가 실패하면 홈의 실패 안내로 보내고 재조회를 반복하지 않는다', async () => {

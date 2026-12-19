@@ -20,6 +20,7 @@ import { ExamsLoadError } from '../components/ExamsLoadError.tsx';
  * 온보딩 (02 UX §3).
  *
  * 선택은 3단계 이내로 끝낸다: 목표 급수 → 시험 회차 → 바로 시작.
+ * 시험 회차는 "나중에 고를게요"를 골라 D-day 없이 먼저 시작할 수 있다 (§9 #20).
  * 사전 실력 테스트는 V1 에서 생략한다.
  * 로그인/회원가입 화면은 없다. 식별은 bootstrap 이 이미 끝냈다.
  */
@@ -29,6 +30,9 @@ const GRADES = [
   { value: 2, label: '2급', description: '무난하게 준비하고 있어요' },
   { value: 3, label: '3급', description: '기초부터 차근차근 할래요' },
 ] as const;
+
+/** 회차 선택의 "나중에 고를게요". 회차 id(UUID)와 겹치지 않는다. */
+const LATER = 'later';
 
 export function OnboardingScreen(): JSX.Element {
   const navigate = useNavigate();
@@ -40,21 +44,29 @@ export function OnboardingScreen(): JSX.Element {
   }, []);
 
   const [grade, setGrade] = useState<number | null>(null);
-  const [examId, setExamId] = useState<string | null>(null);
+  // 회차 id 또는 LATER
+  const [examChoice, setExamChoice] = useState<string | null>(null);
 
   // 설정의 "목표 변경하기"도 이 화면을 쓴다. 지금 목표를 미리 골라 두어 바꿀 것만 고르게 한다.
   const goal = exams.data?.goal;
   const hasGoal = goal != null && (goal.targetGrade != null || goal.exam != null);
-  const currentExamId =
-    goal?.exam != null && goal.exam.selectable && !goal.needsReselection ? goal.exam.id : null;
+  const examDeferred = hasGoal && goal.exam == null && !goal.needsReselection;
+  const selectable = exams.data?.exams.filter((exam) => exam.selectable) ?? [];
+  const currentExamChoice =
+    goal?.exam != null && goal.exam.selectable && !goal.needsReselection
+      ? goal.exam.id
+      : // 고를 회차가 없으면 남은 선택지는 나중에 고르기뿐이다.
+        examDeferred || (exams.data != null && selectable.length === 0)
+        ? LATER
+        : null;
   const chosenGrade = grade ?? goal?.targetGrade ?? null;
-  const chosenExamId = examId ?? currentExamId;
+  const chosenExam = examChoice ?? currentExamChoice;
 
   const submit = (): void => {
-    if (chosenGrade == null || chosenExamId == null) return;
+    if (chosenGrade == null || chosenExam == null) return;
 
     updateGoal.mutate(
-      { targetGrade: chosenGrade, targetExamId: chosenExamId },
+      { targetGrade: chosenGrade, targetExamId: chosenExam === LATER ? null : chosenExam },
       { onSuccess: () => void navigate('/', { replace: true }) },
     );
   };
@@ -88,120 +100,138 @@ export function OnboardingScreen(): JSX.Element {
         <ExamsLoadError heading="h2" error={exams.error} onRetry={() => void exams.refetch()} />
       ) : (
         <AsyncBoundary query={exams} loadingLabel="시험 일정을 불러오고 있어요">
-          {(data) => {
-            const selectable = data.exams.filter((exam) => exam.selectable);
+          {() => (
+            <>
+              <Section>
+                <h2 style={{ fontSize: 17, fontWeight: 700, margin: '28px 0 12px' }}>
+                  목표 급수를 골라주세요
+                </h2>
+                <fieldset style={{ border: 'none', padding: 0, margin: 0 }}>
+                  <legend className="sr-only">목표 급수</legend>
+                  {GRADES.map((item) => (
+                    <label
+                      key={item.value}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 12,
+                        minHeight: 64,
+                        padding: '0 16px',
+                        marginBottom: 8,
+                        borderRadius: 12,
+                        border: `1px solid ${chosenGrade === item.value ? '#3182f6' : '#e5e8eb'}`,
+                        background: chosenGrade === item.value ? '#f0f6ff' : '#fff',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="grade"
+                        checked={chosenGrade === item.value}
+                        onChange={() => setGrade(item.value)}
+                        style={{ width: 20, height: 20 }}
+                      />
+                      <span>
+                        <strong style={{ display: 'block', fontSize: 16 }}>
+                          심화 {item.label}
+                        </strong>
+                        <span style={{ color: '#4e5968', fontSize: 13 }}>{item.description}</span>
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+              </Section>
 
-            return (
-              <>
-                <Section>
-                  <h2 style={{ fontSize: 17, fontWeight: 700, margin: '28px 0 12px' }}>
-                    목표 급수를 골라주세요
-                  </h2>
-                  <fieldset style={{ border: 'none', padding: 0, margin: 0 }}>
-                    <legend className="sr-only">목표 급수</legend>
-                    {GRADES.map((item) => (
-                      <label
-                        key={item.value}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 12,
-                          minHeight: 64,
-                          padding: '0 16px',
-                          marginBottom: 8,
-                          borderRadius: 12,
-                          border: `1px solid ${chosenGrade === item.value ? '#3182f6' : '#e5e8eb'}`,
-                          background: chosenGrade === item.value ? '#f0f6ff' : '#fff',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <input
-                          type="radio"
-                          name="grade"
-                          checked={chosenGrade === item.value}
-                          onChange={() => setGrade(item.value)}
-                          style={{ width: 20, height: 20 }}
-                        />
-                        <span>
-                          <strong style={{ display: 'block', fontSize: 16 }}>
-                            심화 {item.label}
-                          </strong>
-                          <span style={{ color: '#4e5968', fontSize: 13 }}>{item.description}</span>
-                        </span>
-                      </label>
-                    ))}
-                  </fieldset>
-                </Section>
+              <Section>
+                <h2 style={{ fontSize: 17, fontWeight: 700, margin: '28px 0 12px' }}>
+                  목표 회차를 골라주세요
+                </h2>
 
-                <Section>
-                  <h2 style={{ fontSize: 17, fontWeight: 700, margin: '28px 0 12px' }}>
-                    목표 회차를 골라주세요
-                  </h2>
-
-                  {selectable.length === 0 ? (
-                    <EmptyState
-                      title="지금 신청할 수 있는 회차가 없어요"
-                      // 알림은 보류 중이다. 약속할 수 없는 알림 대신 다시 확인할 곳을 알려 준다.
-                      description="공식 일정이 올라오면 이 화면에서 고를 수 있어요."
+                {selectable.length === 0 && (
+                  <EmptyState
+                    title="지금 신청할 수 있는 회차가 없어요"
+                    // 알림은 보류 중이다. 약속할 수 없는 알림 대신 다시 확인할 곳을 알려 준다.
+                    description="공식 일정이 올라오면 이 화면에서 고를 수 있어요."
+                  />
+                )}
+                <fieldset style={{ border: 'none', padding: 0, margin: 0 }}>
+                  <legend className="sr-only">목표 회차</legend>
+                  {selectable.map((exam) => (
+                    <ChoiceOption
+                      key={exam.id}
+                      checked={chosenExam === exam.id}
+                      onSelect={() => setExamChoice(exam.id)}
+                      title={`제${exam.round}회 심화`}
+                      description={`${exam.examDate} · D-${exam.dday}`}
                     />
-                  ) : (
-                    <fieldset style={{ border: 'none', padding: 0, margin: 0 }}>
-                      <legend className="sr-only">목표 회차</legend>
-                      {selectable.map((exam) => (
-                        <label
-                          key={exam.id}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 12,
-                            minHeight: MIN_TOUCH_SIZE + 16,
-                            padding: '0 16px',
-                            marginBottom: 8,
-                            borderRadius: 12,
-                            border: `1px solid ${chosenExamId === exam.id ? '#3182f6' : '#e5e8eb'}`,
-                            background: chosenExamId === exam.id ? '#f0f6ff' : '#fff',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <input
-                            type="radio"
-                            name="exam"
-                            checked={chosenExamId === exam.id}
-                            onChange={() => setExamId(exam.id)}
-                            style={{ width: 20, height: 20 }}
-                          />
-                          <span>
-                            <strong style={{ display: 'block', fontSize: 16 }}>
-                              제{exam.round}회 심화
-                            </strong>
-                            <span style={{ color: '#4e5968', fontSize: 13 }}>
-                              {exam.examDate} · D-{exam.dday}
-                            </span>
-                          </span>
-                        </label>
-                      ))}
-                    </fieldset>
-                  )}
-                </Section>
+                  ))}
+                  <ChoiceOption
+                    checked={chosenExam === LATER}
+                    onSelect={() => setExamChoice(LATER)}
+                    title="회차는 나중에 고를게요"
+                    description="D-day 없이 먼저 시작하고, 홈이나 설정에서 고를 수 있어요"
+                  />
+                </fieldset>
+              </Section>
 
-                {updateGoal.isError && <ErrorState error={updateGoal.error} />}
+              {updateGoal.isError && <ErrorState error={updateGoal.error} />}
 
-                <div style={{ flex: 1 }} />
-                <BottomCta>
-                  <ActionButton
-                    onClick={submit}
-                    disabled={chosenGrade == null || chosenExamId == null}
-                    pending={updateGoal.isPending}
-                    pendingLabel="저장하고 있어요"
-                  >
-                    {hasGoal ? '목표 저장하기' : '바로 시작하기'}
-                  </ActionButton>
-                </BottomCta>
-              </>
-            );
-          }}
+              <div style={{ flex: 1 }} />
+              <BottomCta>
+                <ActionButton
+                  onClick={submit}
+                  disabled={chosenGrade == null || chosenExam == null}
+                  pending={updateGoal.isPending}
+                  pendingLabel="저장하고 있어요"
+                >
+                  {hasGoal ? '목표 저장하기' : '바로 시작하기'}
+                </ActionButton>
+              </BottomCta>
+            </>
+          )}
         </AsyncBoundary>
       )}
     </Screen>
+  );
+}
+
+function ChoiceOption({
+  checked,
+  onSelect,
+  title,
+  description,
+}: {
+  checked: boolean;
+  onSelect: () => void;
+  title: string;
+  description: string;
+}): JSX.Element {
+  return (
+    <label
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 12,
+        minHeight: MIN_TOUCH_SIZE + 16,
+        padding: '8px 16px',
+        marginBottom: 8,
+        borderRadius: 12,
+        border: `1px solid ${checked ? '#3182f6' : '#e5e8eb'}`,
+        background: checked ? '#f0f6ff' : '#fff',
+        cursor: 'pointer',
+      }}
+    >
+      <input
+        type="radio"
+        name="exam"
+        checked={checked}
+        onChange={onSelect}
+        style={{ width: 20, height: 20, flexShrink: 0 }}
+      />
+      <span>
+        <strong style={{ display: 'block', fontSize: 16 }}>{title}</strong>
+        <span style={{ color: '#4e5968', fontSize: 13 }}>{description}</span>
+      </span>
+    </label>
   );
 }

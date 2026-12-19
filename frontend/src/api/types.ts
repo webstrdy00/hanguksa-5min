@@ -32,8 +32,9 @@ export interface ExamView {
 
 export interface GoalView {
   targetGrade: number | null;
+  /** null 이고 needsReselection 이 false 면 회차를 나중에 고르기로 한 상태다 (§9 #20). */
   exam: ExamView | null;
-  /** 목표 회차가 지났거나 취소돼 다시 골라야 하는 상태 (08 §4) */
+  /** 목표를 고른 적이 없거나 목표 회차가 지났거나 취소돼 다시 골라야 하는 상태 (08 §4) */
   needsReselection: boolean;
 }
 
@@ -100,6 +101,8 @@ export interface DailyProgress {
   completed: boolean;
   answeredCount: number;
   validCount: number;
+  /** 전날 시작한 오늘 학습이 미완료인 채 01:00 KST 유예창이 지났는지 (§9 #21) */
+  yesterdayClosed: boolean;
 }
 
 export interface AnswerResponse {

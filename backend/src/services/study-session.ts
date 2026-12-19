@@ -355,10 +355,16 @@ export interface DailyProgress {
   answeredCount: number;
   /** voided 를 제외한 문항 수. 아직 시작하지 않았으면 0 */
   validCount: number;
+  /**
+   * 전날 시작한 오늘 학습이 미완료인 채 유예창(01:00 KST)이 지났는지.
+   * 홈이 "어제 학습은 마감됐어요"를 알리는 데 쓴다 (§9 #21). 유예창 안에서는 늘 false 다.
+   */
+  yesterdayClosed: boolean;
 }
 
 async function loadDailyProgress(userId: string, now: Date): Promise<DailyProgress> {
   const carried = await findCarriedOverSessionId(userId, now, 'daily');
+  const yesterdayClosed = carried == null && (await hasClosedYesterdaySession(userId, now));
   const sessionId = carried ?? (await findSessionId(userId, toStudyDate(now), 0));
   if (sessionId == null) {
     return {
@@ -367,6 +373,7 @@ async function loadDailyProgress(userId: string, now: Date): Promise<DailyProgre
       completed: false,
       answeredCount: 0,
       validCount: 0,
+      yesterdayClosed,
     };
   }
 
@@ -384,7 +391,28 @@ async function loadDailyProgress(userId: string, now: Date): Promise<DailyProgre
     completed: session?.completedAt != null,
     answeredCount: progress.answeredValid,
     validCount: progress.valid,
+    yesterdayClosed,
   };
+}
+
+/** 유예창이 지나 더는 마칠 수 없게 된 전날 오늘 학습이 있는지. */
+async function hasClosedYesterdaySession(userId: string, now: Date): Promise<boolean> {
+  if (isWithinGraceWindow(now)) return false;
+  const yesterday = addDays(toStudyDate(now), -1);
+
+  const [row] = await db
+    .select({ id: studySessions.id })
+    .from(studySessions)
+    .where(
+      and(
+        eq(studySessions.userId, userId),
+        eq(studySessions.studyDate, yesterday),
+        eq(studySessions.practiceRound, 0),
+        isNull(studySessions.completedAt),
+      ),
+    )
+    .limit(1);
+  return row != null;
 }
 
 interface RoundRow {

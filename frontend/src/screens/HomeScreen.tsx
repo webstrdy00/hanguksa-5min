@@ -10,6 +10,7 @@ import {
   ActionButton,
   AsyncBoundary,
   BottomCta,
+  MIN_TOUCH_SIZE,
   Screen,
   Section,
   StatusTag,
@@ -22,6 +23,7 @@ import {
  * "오늘 5문제" CTA 를 가장 크게 두고 통계는 아래로 내린다.
  * D-day 는 서버 exam_schedules 값만 쓴다. 앱에 날짜를 하드코딩하지 않는다 (09 §3).
  * 목표 회차가 만료되면 다음 목표 선택으로 전환한다 (08 §4).
+ * 회차를 나중에 고르기로 했으면 D-day 대신 목표 급수만 보여 주고 학습은 그대로 열어 둔다 (§9 #20).
  * 그래도 오답노트·학습현황·설정(데이터 삭제 포함)으로 가는 길은 막지 않는다.
  */
 export function HomeScreen(): JSX.Element {
@@ -35,6 +37,8 @@ export function HomeScreen(): JSX.Element {
   const carriedOver = daily?.carriedOver === true;
   // 자정 유예창에 전날 세션이 남아 있으면 그 세션을 마치는 것이 먼저다.
   const dailyCompleted = practice.data?.dailyCompleted === true && !carriedOver;
+  // 01:00 KST 유예창이 지나 어제 학습을 더 마칠 수 없게 됐다. 오늘 학습을 마칠 때까지만 알린다 (§9 #21).
+  const yesterdayClosed = daily?.yesterdayClosed === true && !dailyCompleted;
   // 조회 실패·로딩 중에는 진행을 단정하지 않고 기본 시작 버튼을 둔다. /study 가 같은 세션을 이어 준다.
   const answeredCount = daily?.answeredCount ?? 0;
   const validCount = daily?.validCount ?? 0;
@@ -65,7 +69,7 @@ export function HomeScreen(): JSX.Element {
       <AsyncBoundary query={exams} loadingLabel="오늘 할 일을 불러오고 있어요">
         {(data) => {
           const goal = data.goal;
-          const needsReselection = goal.needsReselection || goal.exam == null;
+          const needsReselection = goal.needsReselection;
           const hasSelectable = data.exams.some((exam) => exam.selectable);
 
           return (
@@ -84,13 +88,42 @@ export function HomeScreen(): JSX.Element {
                           : '시험이 끝났거나 일정이 바뀌었어요. 다음 공식 일정은 아직 올라오지 않았어요.'}
                       </p>
                     </>
+                  ) : goal.exam == null ? (
+                    <>
+                      <p style={{ color: '#4e5968', fontSize: 14, margin: '0 0 4px' }}>
+                        목표 심화 {goal.targetGrade}급
+                      </p>
+                      <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0, lineHeight: 1.35 }}>
+                        시험 회차는 아직 안 정했어요
+                      </h1>
+                      <p style={{ color: '#4e5968', fontSize: 14, margin: '4px 0 0' }}>
+                        {hasSelectable
+                          ? '지금 고를 수 있는 회차가 있어요.'
+                          : '공식 일정이 올라오면 고를 수 있어요.'}
+                      </p>
+                      {hasSelectable && (
+                        <Link
+                          to="/onboarding"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            minHeight: MIN_TOUCH_SIZE,
+                            color: '#3182f6',
+                            fontSize: 15,
+                            fontWeight: 600,
+                          }}
+                        >
+                          목표 회차 고르기
+                        </Link>
+                      )}
+                    </>
                   ) : (
                     <>
                       <p style={{ color: '#6b7684', fontSize: 14, margin: '0 0 4px' }}>
-                        제{goal.exam?.round}회 심화 · {goal.exam?.examDate}
+                        제{goal.exam.round}회 심화 · {goal.exam.examDate}
                       </p>
                       <h1 style={{ fontSize: 32, fontWeight: 800, margin: 0, lineHeight: 1.2 }}>
-                        D-{goal.exam?.dday}
+                        D-{goal.exam.dday}
                       </h1>
                       {goal.targetGrade != null && (
                         <p style={{ color: '#6b7684', fontSize: 14, margin: '6px 0 0' }}>
@@ -116,6 +149,11 @@ export function HomeScreen(): JSX.Element {
                       <h2 style={{ fontSize: 18, fontWeight: 700, margin: '0 0 4px' }}>
                         {carriedOver ? '어제의 5문제' : '오늘의 5문제'}
                       </h2>
+                      {yesterdayClosed && (
+                        <p style={{ color: '#4e5968', fontSize: 14, margin: '0 0 4px' }}>
+                          어제 학습은 새벽 1시에 마감됐어요. 오늘 5문제로 다시 이어가요.
+                        </p>
+                      )}
                       {dailyCompleted ? (
                         <p style={{ margin: 0 }}>
                           <StatusTag tone="correct">오늘 학습 완료</StatusTag>

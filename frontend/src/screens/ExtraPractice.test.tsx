@@ -65,7 +65,14 @@ function status(overrides: Partial<PracticeStatus> = {}): PracticeStatus {
     startedRounds: 0,
     completedRounds: 0,
     current: null,
-    daily: { started: true, carriedOver: false, completed: true, answeredCount: 5, validCount: 5 },
+    daily: {
+      started: true,
+      carriedOver: false,
+      completed: true,
+      answeredCount: 5,
+      validCount: 5,
+      yesterdayClosed: false,
+    },
     ...overrides,
   };
 }
@@ -348,6 +355,7 @@ describe('홈', () => {
         completed: false,
         answeredCount: 0,
         validCount: 5,
+        yesterdayClosed: false,
         ...daily,
       },
     });
@@ -393,6 +401,68 @@ describe('홈', () => {
     expect(screen.queryByText('오늘 학습 완료')).toBeNull();
   });
 
+  const YESTERDAY_CLOSED = '어제 학습은 새벽 1시에 마감됐어요. 오늘 5문제로 다시 이어가요.';
+
+  it('01:00 이 지나 어제 학습을 못 마쳤으면 마감을 알리고 오늘 5문제로 이끜다 (§9 #21)', async () => {
+    homeRoutes(dailyStatus({ started: false, validCount: 0, yesterdayClosed: true }));
+    renderAt('/');
+
+    await screen.findByRole('button', { name: '오늘 5문제 풀기' });
+    expect(screen.getByRole('heading', { name: '오늘의 5문제' })).toBeTruthy();
+    expect(screen.getByText(YESTERDAY_CLOSED)).toBeTruthy();
+    expect(screen.queryByText(/새벽 1시 전에 마치면/)).toBeNull();
+  });
+
+  it('오늘 학습을 마치면 어제 마감 안내를 더 보여 주지 않는다', async () => {
+    homeRoutes(
+      status({
+        daily: {
+          started: true,
+          carriedOver: false,
+          completed: true,
+          answeredCount: 5,
+          validCount: 5,
+          yesterdayClosed: true,
+        },
+      }),
+    );
+    renderAt('/');
+
+    await screen.findByText('오늘 학습 완료');
+    expect(screen.queryByText(YESTERDAY_CLOSED)).toBeNull();
+  });
+
+  it.each([
+    ['있음', true, '지금 고를 수 있는 회차가 있어요.'],
+    ['없음', false, '공식 일정이 올라오면 고를 수 있어요.'],
+  ] as const)(
+    '회차를 나중에 고르기로 했으면(고를 회차 %s) D-day 없이 오늘 5문제를 푼다 (§9 #20)',
+    async (_, selectable, message) => {
+      routeFetch({
+        'GET /v1/exams': () =>
+          Response.json({
+            today: '2026-12-13',
+            exams: [{ ...exams.goal.exam, selectable }],
+            goal: { targetGrade: 3, needsReselection: false, exam: null },
+          }),
+        'GET /v1/progress': () => Response.json(progress),
+        'GET /v1/corrections': () => Response.json({ corrections: [] }),
+        'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+      });
+      renderAt('/');
+
+      await screen.findByRole('heading', { name: '시험 회차는 아직 안 정했어요' });
+      expect(screen.getByText('목표 심화 3급')).toBeTruthy();
+      expect(screen.getByText(message)).toBeTruthy();
+      expect(screen.queryByText(/^D-/)).toBeNull();
+      expect(screen.queryByRole('button', { name: '목표 다시 고르기' })).toBeNull();
+      expect(screen.queryByRole('link', { name: '목표 회차 고르기' }) != null).toBe(selectable);
+
+      await userEvent.setup().click(screen.getByRole('button', { name: '오늘 5문제 풀기' }));
+      await screen.findByText('MOCK 오늘 학습');
+    },
+  );
+
   it.each([
     ['있음', true, '시험이 끝났거나 일정이 바뀌었어요.'],
     ['없음', false, /다음 공식 일정은 아직 올라오지 않았어요/],
@@ -414,7 +484,19 @@ describe('홈', () => {
                 selectable,
               },
             ],
-            goal: { targetGrade: 2, needsReselection: true, exam: null },
+            goal: {
+              targetGrade: 2,
+              needsReselection: true,
+              exam: {
+                id: 'MOCK-old',
+                type: 'advanced',
+                round: 81,
+                examDate: '2026-11-28',
+                status: 'scheduled',
+                dday: -15,
+                selectable: false,
+              },
+            },
           }),
         'GET /v1/progress': () => Response.json(progress),
         'GET /v1/corrections': () => Response.json({ corrections: [] }),

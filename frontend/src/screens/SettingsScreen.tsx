@@ -48,7 +48,17 @@ export function SettingsScreen(): JSX.Element {
                 border: '1px solid #e5e8eb',
               }}
             >
-              {data.goal.exam == null ? (
+              {data.goal.exam == null && data.goal.targetGrade != null ? (
+                // 회차를 나중에 고르기로 한 상태 (§9 #20)
+                <>
+                  <p style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>
+                    심화 {data.goal.targetGrade}급 목표
+                  </p>
+                  <p style={{ margin: '4px 0 0', fontSize: 14, color: '#4e5968' }}>
+                    시험 회차는 아직 고르지 않았어요.
+                  </p>
+                </>
+              ) : data.goal.exam == null ? (
                 <p style={{ margin: 0, fontSize: 15, color: '#6b7684' }}>
                   아직 목표를 고르지 않았어요.
                 </p>
