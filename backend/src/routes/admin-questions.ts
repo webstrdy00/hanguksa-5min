@@ -11,6 +11,7 @@ import {
   missingPublishRequirements,
   nextRevisionNumber,
   requiresStatusReason,
+  wrongAnswerNoteProblems,
 } from '../domain/questions.ts';
 import { authenticateAdmin, requireRole } from '../http/authenticate-admin.ts';
 import { AppError } from '../http/errors.ts';
@@ -48,37 +49,49 @@ const REVIEW_ROLES = ['reviewer', 'editor', 'admin'] as const;
  * reviewerId / reviewedAt 은 받지 않는다. 승인 시점에 서버가 채운다.
  * revision 번호도 받지 않는다. 서버가 계산한다.
  */
-const revisionContentSchema = z.object({
-  era: z.enum(ERAS),
-  topic: z.enum(TOPICS),
-  ability: z.enum(ABILITIES),
-  difficulty: z.number().int().min(1).max(3),
-  prompt: z.string().min(5).max(2000),
-  // 심화 시험은 5지 선택형이다 (02 UX).
-  choices: z.array(z.string().min(1).max(500)).length(5),
-  correctIndex: z.number().int().min(0).max(4),
-  explanation: z.string().min(5).max(2000),
-  wrongAnswerNotes: z.array(z.string().min(1).max(500)).max(5).optional(),
-  memoryKeyword: z.string().min(1).max(100).optional(),
-  sourceRefs: z
-    .array(z.object({ title: z.string().min(1).max(200), url: z.string().url().max(500) }))
-    .max(10)
-    .optional(),
-  sourceAccessedAt: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
-  rightsType: z.enum(RIGHTS_TYPES).optional(),
-  rightsNote: z.string().max(500).optional(),
-  // AI 초안 사용 기록. 정확한 포맷은 미결정(AGENTS.md §9 #13)이라 느슨하게 받되 크기를 제한한다.
-  aiGenerationMeta: z
-    .object({
-      model: z.string().max(100),
-      promptVersion: z.string().max(50),
-      generatedAt: z.string().datetime(),
-    })
-    .optional(),
-});
+const revisionContentSchema = z
+  .object({
+    era: z.enum(ERAS),
+    topic: z.enum(TOPICS),
+    ability: z.enum(ABILITIES),
+    difficulty: z.number().int().min(1).max(3),
+    prompt: z.string().min(5).max(2000),
+    // 심화 시험은 5지 선택형이다 (02 UX).
+    choices: z.array(z.string().min(1).max(500)).length(5),
+    correctIndex: z.number().int().min(0).max(4),
+    explanation: z.string().min(5).max(2000),
+    wrongAnswerNotes: z.array(z.string().min(1).max(500)).max(5).optional(),
+    memoryKeyword: z.string().min(1).max(100).optional(),
+    sourceRefs: z
+      .array(z.object({ title: z.string().min(1).max(200), url: z.string().url().max(500) }))
+      .max(10)
+      .optional(),
+    sourceAccessedAt: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+    rightsType: z.enum(RIGHTS_TYPES).optional(),
+    rightsNote: z.string().max(500).optional(),
+    // AI 초안 사용 기록. 정확한 포맷은 미결정(AGENTS.md §9 #13)이라 느슨하게 받되 크기를 제한한다.
+    aiGenerationMeta: z
+      .object({
+        model: z.string().max(100),
+        promptVersion: z.string().max(50),
+        generatedAt: z.string().datetime(),
+      })
+      .optional(),
+  })
+  // 보기별 해설은 번호로만 보기와 이어진다. CMS 와 문항 불러오기가 모두 이 경로로 들어온다.
+  .superRefine((content, context) => {
+    if (content.wrongAnswerNotes == null) return;
+    for (const message of wrongAnswerNoteProblems(
+      content.wrongAnswerNotes,
+      content.choices.length,
+      content.correctIndex,
+    )) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['wrongAnswerNotes'], message });
+    }
+  });
 
 const statusPatchSchema = z.object({
   status: z.enum(QUESTION_STATUSES),

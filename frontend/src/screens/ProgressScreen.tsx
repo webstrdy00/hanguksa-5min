@@ -1,8 +1,18 @@
 import { useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { trackScreen } from '../analytics/events.ts';
 import { useProgress } from '../api/hooks.ts';
 import { ERA_LABELS, type EraProgress } from '../api/types.ts';
-import { AsyncBoundary, EmptyState, Screen, Section, StatusTag } from '../components/common.tsx';
+import {
+  AsyncBoundary,
+  EmptyState,
+  MIN_TOUCH_SIZE,
+  Screen,
+  Section,
+  StatusTag,
+} from '../components/common.tsx';
+import { colors } from '../theme.ts';
+import { wrongNotesPath } from './wrong-notes-path.ts';
 
 /**
  * 학습현황 (02 UX §3, 07 §3).
@@ -72,14 +82,17 @@ export function ProgressScreen(): JSX.Element {
                 }}
               >
                 {data.recentDays.map((day) => (
-                  <li key={day.studyDate} style={{ flex: 1, textAlign: 'center' }}>
+                  <li key={day.studyDate} style={{ flex: 1, minWidth: 0, textAlign: 'center' }}>
                     <div
                       aria-hidden="true"
                       style={{
-                        height: 44,
+                        minHeight: 44,
+                        padding: '6px 2px',
+                        boxSizing: 'border-box',
                         borderRadius: 10,
-                        background: day.completed ? '#3182f6' : '#f2f4f6',
-                        color: '#fff',
+                        // 흰 13px 글자 대비 4.5:1 이상을 위해 blue700(#1b64da, 5.41:1)을 쓴다.
+                        background: day.completed ? colors.primaryAccessible : colors.surfaceMuted,
+                        color: colors.white,
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -87,13 +100,31 @@ export function ProgressScreen(): JSX.Element {
                         fontWeight: 700,
                       }}
                     >
-                      {day.completed ? (day.score ?? 0) : ''}
+                      {/* 모두 제외된 날은 0점이 아니라 채점 대상이 없다. 완료 표시만 남긴다. */}
+                      {day.completed
+                        ? day.validCount > 0
+                          ? `${day.score ?? 0}/${day.validCount}`
+                          : '✓'
+                        : ''}
                     </div>
-                    <span style={{ fontSize: 11, color: '#8b95a1' }}>
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        display: 'inline-block',
+                        marginTop: 4,
+                        fontSize: 13,
+                        color: colors.textSecondary,
+                      }}
+                    >
                       {day.studyDate.slice(8)}일
                     </span>
                     <span className="sr-only">
-                      {day.studyDate} {day.completed ? `완료, ${day.score ?? 0}점` : '학습 없음'}
+                      {day.studyDate}{' '}
+                      {!day.completed
+                        ? '학습 없음'
+                        : day.validCount > 0
+                          ? `완료, ${day.validCount}문제 중 ${day.score ?? 0}개 맞힘`
+                          : '완료, 채점 대상 없음'}
                     </span>
                   </li>
                 ))}
@@ -117,8 +148,8 @@ export function ProgressScreen(): JSX.Element {
 
 function SummaryCard({ label, value }: { label: string; value: string }): JSX.Element {
   return (
-    <div style={{ padding: 16, borderRadius: 12, background: '#f9fafb' }}>
-      <p style={{ color: '#6b7684', fontSize: 13, margin: 0 }}>{label}</p>
+    <div style={{ padding: 16, borderRadius: 12, background: colors.surfaceSubtle }}>
+      <p style={{ color: colors.textSecondary, fontSize: 13, margin: 0 }}>{label}</p>
       <p style={{ margin: '4px 0 0', fontSize: 20, fontWeight: 700 }}>{value}</p>
     </div>
   );
@@ -134,22 +165,48 @@ function EraRow({ era }: { era: EraProgress }): JSX.Element {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
+        flexWrap: 'wrap',
         gap: 12,
         padding: '14px 0',
-        borderBottom: '1px solid #f2f4f6',
+        borderBottom: `1px solid ${colors.surfaceMuted}`,
       }}
     >
       <span style={{ fontSize: 15, fontWeight: 600 }}>{label}</span>
 
-      <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ fontSize: 13, color: '#8b95a1' }}>{era.seenCount}문항</span>
+      <span style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+        <span style={{ fontSize: 13, color: colors.textSecondary }}>{era.seenCount}문항</span>
         {insufficient ? (
           // 07 §3: 표본이 적으면 퍼센트를 만들어 보여주지 않는다.
           <StatusTag tone="neutral">데이터 부족</StatusTag>
         ) : (
           <>
             <span style={{ fontSize: 15, fontWeight: 700 }}>{era.accuracyPercent}%</span>
-            {era.status === 'weak' && <StatusTag tone="warning">복습 필요</StatusTag>}
+            {era.status === 'weak' && (
+              // 취약 표시에서 바로 그 시대 미복습 오답으로 간다 (IMPROVEMENTS #6).
+              <Link
+                to={wrongNotesPath(era.era)}
+                aria-label={`${label} 복습 필요, 오답노트에서 보기`}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 2,
+                  minHeight: MIN_TOUCH_SIZE,
+                  color: colors.warningText,
+                  textDecoration: 'none',
+                }}
+              >
+                <StatusTag tone="warning">복습 필요</StatusTag>
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M6 3.5L10.5 8L6 12.5"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </Link>
+            )}
           </>
         )}
       </span>

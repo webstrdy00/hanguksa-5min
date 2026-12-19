@@ -7,6 +7,7 @@ import {
   saveConsent,
   type ConsentState,
 } from '../notifications/consent.ts';
+import { colors } from '../theme.ts';
 import { ActionButton, ErrorState, StatusTag } from './common.tsx';
 
 /**
@@ -75,7 +76,7 @@ export function NotificationSetting(): JSX.Element {
 
   if (loading) {
     return (
-      <p style={{ margin: 0, color: '#8b95a1', fontSize: 14 }} role="status">
+      <p style={{ margin: 0, color: colors.textSecondary, fontSize: 15 }} role="status">
         알림 설정을 불러오고 있어요
       </p>
     );
@@ -85,13 +86,21 @@ export function NotificationSetting(): JSX.Element {
 
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 8,
+          marginBottom: 10,
+        }}
+      >
         {agreed ? (
           <StatusTag tone="correct">켜짐</StatusTag>
         ) : (
           <StatusTag tone="neutral">꺼짐</StatusTag>
         )}
-        <span style={{ fontSize: 14, color: '#4e5968' }}>
+        <span style={{ fontSize: 15, lineHeight: 1.5, color: colors.textSecondary }}>
           오늘 학습을 아직 안 했을 때와 시험 D-day를 알려드려요.
         </span>
       </div>
@@ -104,9 +113,9 @@ export function NotificationSetting(): JSX.Element {
             margin: 0,
             padding: 14,
             borderRadius: 12,
-            background: '#f9fafb',
-            color: '#8b95a1',
-            fontSize: 13,
+            background: colors.surfaceSubtle,
+            color: colors.textSecondary,
+            fontSize: 15,
             lineHeight: 1.6,
           }}
         >

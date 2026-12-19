@@ -91,7 +91,52 @@ function compareId(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+interface SlotPlan {
+  review: number;
+  weak: number;
+  new: number;
+}
+
+const DAILY_PLAN: SlotPlan = { review: REVIEW_SLOTS, weak: WEAK_SLOTS, new: NEW_SLOTS };
+
+/**
+ * 추가 연습 구성 (AGENTS.md §9 #19): 복습 슬롯 없이 취약 1 + 신규 4.
+ * 복습은 다음 날 오늘 학습의 몫으로 남긴다.
+ */
+export const PRACTICE_WEAK_SLOTS = 1;
+export const PRACTICE_NEW_SLOTS = SESSION_SIZE - PRACTICE_WEAK_SLOTS;
+const PRACTICE_PLAN: SlotPlan = { review: 0, weak: PRACTICE_WEAK_SLOTS, new: PRACTICE_NEW_SLOTS };
+
 export function selectDailySet(input: SchedulerInput): SelectedSlot[] {
+  return selectSet(input, DAILY_PLAN);
+}
+
+export interface PracticeSchedulerInput extends SchedulerInput {
+  /** 오늘 학습·앞선 추가 연습에 이미 나온 문항. 같은 날 다시 내지 않는다. */
+  excludeCanonicalIds: ReadonlySet<string>;
+}
+
+/**
+ * 추가 연습 5문제.
+ *
+ * 복습 일정이 잡힌 문항(review_due_at 있음)은 후보에서 뺀다. 미리 풀면 1/3/7 간격이 앞당겨진다.
+ * 후보가 5개보다 적으면 그만큼만 돌려준다. 반쪽 세션을 만들지는 호출자가 판단한다.
+ */
+export function selectPracticeSet(input: PracticeSchedulerInput): SelectedSlot[] {
+  const scheduled = new Set(
+    input.states
+      .filter((state) => state.reviewDueAt != null)
+      .map((state) => state.canonicalQuestionId),
+  );
+  const pool = input.pool.filter(
+    (question) =>
+      !input.excludeCanonicalIds.has(question.canonicalQuestionId) &&
+      !scheduled.has(question.canonicalQuestionId),
+  );
+  return selectSet({ ...input, pool }, PRACTICE_PLAN);
+}
+
+function selectSet(input: SchedulerInput, plan: SlotPlan): SelectedSlot[] {
   const { pool, states, mastery, targetGrade, now } = input;
 
   const poolByCanonical = new Map<string, PoolQuestion>();
@@ -143,7 +188,7 @@ export function selectDailySet(input: SchedulerInput): SelectedSlot[] {
     }
   };
 
-  takeFromReview(REVIEW_SLOTS);
+  takeFromReview(plan.review);
 
   // ---------------------------------------------------------------------------
   // 슬롯 2: 취약 영역 — seen_count >= 5 인 영역 중 smoothed_accuracy 최저
@@ -201,7 +246,7 @@ export function selectDailySet(input: SchedulerInput): SelectedSlot[] {
     }
   };
 
-  takeFromWeakAreas(WEAK_SLOTS);
+  takeFromWeakAreas(plan.weak);
 
   // ---------------------------------------------------------------------------
   // 슬롯 3: 신규 — 최근 30일 미노출 + 커버리지가 부족한 영역 우선
@@ -249,12 +294,14 @@ export function selectDailySet(input: SchedulerInput): SelectedSlot[] {
     }
   };
 
-  takeFromNew(NEW_SLOTS);
+  takeFromNew(plan.new);
 
   // ---------------------------------------------------------------------------
   // fallback: 복습 → 취약 → 신규 순으로 남은 자리를 채운다 (07 §2)
   // ---------------------------------------------------------------------------
-  if (chosen.length < SESSION_SIZE) takeFromReview(SESSION_SIZE - chosen.length);
+  if (plan.review > 0 && chosen.length < SESSION_SIZE) {
+    takeFromReview(SESSION_SIZE - chosen.length);
+  }
   if (chosen.length < SESSION_SIZE) takeFromWeakAreas(SESSION_SIZE - chosen.length);
   if (chosen.length < SESSION_SIZE) takeFromNew(SESSION_SIZE - chosen.length);
 

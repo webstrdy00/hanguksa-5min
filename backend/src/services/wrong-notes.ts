@@ -7,6 +7,7 @@ import {
   studySessions,
   userQuestionState,
 } from '../db/schema/learning.ts';
+import { selectedChoiceNote } from '../domain/questions.ts';
 import { isReviewed } from '../domain/review-schedule.ts';
 import { AppError } from '../http/errors.ts';
 
@@ -31,6 +32,8 @@ export interface WrongNoteItem {
   memoryKeyword: string | null;
   /** 사용자가 마지막으로 고른 선택지 */
   selectedIndex: number;
+  /** 마지막으로 고른 오답 보기의 해설. 그 보기의 해설이 없으면 null */
+  choiceNote: string | null;
   wrongCount: number;
   intervalStep: number;
   reviewDueAt: string | null;
@@ -142,6 +145,7 @@ export async function listWrongNotes(
             correctIndex: questionRevisions.correctIndex,
             explanation: questionRevisions.explanation,
             memoryKeyword: questionRevisions.memoryKeyword,
+            wrongAnswerNotes: questionRevisions.wrongAnswerNotes,
             status: questionRevisions.status,
           })
           .from(questionRevisions)
@@ -179,6 +183,11 @@ export async function listWrongNotes(
       explanation: revision.explanation,
       memoryKeyword: revision.memoryKeyword,
       selectedIndex: answered.selectedIndex,
+      choiceNote: selectedChoiceNote(
+        revision.wrongAnswerNotes,
+        answered.selectedIndex,
+        revision.correctIndex,
+      ),
       wrongCount: state.wrongCount,
       intervalStep: state.intervalStep,
       reviewDueAt: state.reviewDueAt?.toISOString() ?? null,

@@ -85,6 +85,8 @@ export default function App(): JSX.Element {
         <Route path="/onboarding" element={<OnboardingScreen />} />
         <Route path="/study" element={<StudyScreen />} />
         <Route path="/result" element={<ResultScreen />} />
+        <Route path="/practice" element={<StudyScreen kind="practice" />} />
+        <Route path="/practice/result" element={<ResultScreen kind="practice" />} />
         <Route path="/wrong-notes" element={<WrongNotesScreen />} />
         <Route path="/progress" element={<ProgressScreen />} />
         <Route path="/settings" element={<SettingsScreen />} />
@@ -102,23 +104,15 @@ export default function App(): JSX.Element {
 function EntryRoute(): JSX.Element {
   const exams = useExams(true);
 
+  // 한 번 실패한 뒤에는 홈이 다시 시도·로딩을 직접 보여 준다. 재조회로 상태가 다시 pending 이 되어도
+  // 여기서 홈을 내렸다 올리면 마운트 때마다 재조회가 돌아 끝없이 반복된다.
+  const failedBefore = exams.isError || exams.errorUpdateCount > 0;
+  if (failedBefore && exams.data === undefined) return <HomeScreen />;
+
   if (exams.isPending) {
     return (
       <Screen>
         <LoadingState label="오늘 할 일을 불러오고 있어요" />
-      </Screen>
-    );
-  }
-
-  if (exams.isError) {
-    return (
-      <Screen>
-        <ErrorState
-          error={exams.error}
-          onRetry={() => {
-            exams.refetch();
-          }}
-        />
       </Screen>
     );
   }

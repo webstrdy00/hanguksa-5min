@@ -108,11 +108,18 @@ describe('listUpcomingExams', () => {
 });
 
 describe('buildGoalView', () => {
-  it('목표가 없으면 다시 고르게 한다', () => {
-    const view = buildGoalView(2, null, NOW);
+  it('목표를 고른 적이 없으면 목표부터 고르게 한다', () => {
+    const view = buildGoalView(null, null, NOW);
 
     expect(view.exam).toBeNull();
     expect(view.needsReselection).toBe(true);
+  });
+
+  it('급수만 있고 회차를 나중에 고르기로 했으면 학습을 막지 않는다 (§9 #20)', () => {
+    const view = buildGoalView(2, null, NOW);
+
+    expect(view.exam).toBeNull();
+    expect(view.needsReselection).toBe(false);
   });
 
   it('유효한 목표는 D-day 와 함께 돌려준다', () => {

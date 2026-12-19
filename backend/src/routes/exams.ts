@@ -28,9 +28,10 @@ import { assertStudyDate } from '../lib/kst.ts';
 const goalPatchSchema = z
   .object({
     targetGrade: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
-    targetExamId: z.string().uuid().optional(),
+    // null 은 목표 회차를 비운다. 회차는 나중에 고를 수 있다 (§9 #20).
+    targetExamId: z.string().uuid().nullable().optional(),
   })
-  .refine((value) => value.targetGrade != null || value.targetExamId != null, {
+  .refine((value) => value.targetGrade != null || value.targetExamId !== undefined, {
     message: '변경할 항목이 필요해요.',
   });
 
@@ -110,13 +111,15 @@ export function registerExamRoutes(app: AppInstance): void {
     }
 
     const now = new Date();
-    const update: { targetGrade?: number; targetExamId?: string } = {};
+    const update: { targetGrade?: number; targetExamId?: string | null } = {};
 
     if (parsed.data.targetGrade != null) {
       update.targetGrade = parsed.data.targetGrade;
     }
 
-    if (parsed.data.targetExamId != null) {
+    if (parsed.data.targetExamId === null) {
+      update.targetExamId = null;
+    } else if (parsed.data.targetExamId != null) {
       const [exam] = await db
         .select({
           id: examSchedules.id,

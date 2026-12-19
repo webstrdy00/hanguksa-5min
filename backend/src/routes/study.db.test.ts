@@ -6,6 +6,8 @@ import {
   createQuestionPool,
   createTestClient,
   insertAdmin,
+  insertQuestion,
+  insertRevision,
   truncateAll,
 } from '../db/test-helpers.ts';
 import type { AppInstance } from '../http/types.ts';
@@ -37,6 +39,8 @@ interface SessionItem {
   voided: boolean;
   correctIndex?: number;
   explanation?: string;
+  memoryKeyword?: string | null;
+  choiceNote?: string | null;
 }
 
 interface SessionResponse {
@@ -325,6 +329,49 @@ describe('POST /v1/sessions/:id/answer', () => {
 
     expect(answered?.correctIndex).toBe(0);
     expect(answered?.explanation).toBeTruthy();
+  });
+
+  it('고른 오답 보기의 해설을 번호로 찾아 답한 직후와 재진입 때 같게 준다', async () => {
+    // 정답은 ①. 해설 배열 순서는 보기 번호와 일부러 다르게 둔다.
+    await truncateAll(sql);
+    reviewerId = await insertAdmin(sql, 'reviewer@example.test');
+    for (let index = 0; index < 5; index += 1) {
+      const questionId = await insertQuestion(sql);
+      await insertRevision(sql, {
+        questionId,
+        reviewerId,
+        wrongAnswerNotes: ['③ 셋째 보기 해설', '② 둘째 보기 해설'],
+        memoryKeyword: '고려 제도',
+      });
+    }
+    await refreshToken();
+
+    const session = await startToday();
+    const [wrong, right, withoutNote, unanswered] = session.items;
+    type Judged = { choiceNote: string | null; memoryKeyword: string | null };
+    const submit = async (revisionId: string, selectedIndex: number) =>
+      (await answer(session.session.id, revisionId, selectedIndex)).json<Judged>();
+
+    const wrongBody = await submit(wrong!.questionRevisionId, 1);
+    expect(wrongBody.choiceNote).toBe('② 둘째 보기 해설');
+    expect(wrongBody.memoryKeyword).toBe('고려 제도');
+    expect(wrongBody).not.toHaveProperty('wrongAnswerNotes');
+    // 연타 재생도 같은 해설을 준다.
+    expect((await submit(wrong!.questionRevisionId, 1)).choiceNote).toBe('② 둘째 보기 해설');
+    expect((await submit(right!.questionRevisionId, 0)).choiceNote).toBeNull();
+    expect((await submit(withoutNote!.questionRevisionId, 3)).choiceNote).toBeNull();
+
+    const again = await startToday();
+    const byId = new Map(again.items.map((item) => [item.questionRevisionId, item]));
+    expect(byId.get(wrong!.questionRevisionId)).toMatchObject({
+      choiceNote: '② 둘째 보기 해설',
+      memoryKeyword: '고려 제도',
+    });
+    expect(byId.get(right!.questionRevisionId)?.choiceNote).toBeNull();
+    expect(byId.get(withoutNote!.questionRevisionId)?.choiceNote).toBeNull();
+    // 풀기 전에는 해설과 키워드를 내려보내지 않는다.
+    expect(byId.get(unanswered!.questionRevisionId)).not.toHaveProperty('choiceNote');
+    expect(byId.get(unanswered!.questionRevisionId)).not.toHaveProperty('memoryKeyword');
   });
 });
 

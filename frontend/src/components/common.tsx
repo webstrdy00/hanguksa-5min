@@ -1,6 +1,7 @@
-import type { PropsWithChildren, ReactNode } from 'react';
+import { useEffect, useRef, type PropsWithChildren, type ReactNode } from 'react';
 import { ApiError, NetworkError, ResponseFormatError } from '../api/client.ts';
 import { AuthInitializationError } from '../auth/errors.ts';
+import { colors } from '../theme.ts';
 
 /**
  * 공통 UI 조각 (공통 05 §3 접근성 P0, 02 UX §5).
@@ -8,21 +9,25 @@ import { AuthInitializationError } from '../auth/errors.ts';
  * 여기서 강제하는 것:
  * - loading / empty / error 상태를 화면마다 빠뜨리지 않게 한 곳에 모은다.
  * - 오류를 토스트로 흘려보내지 않고 **재시도 경로**를 함께 준다.
- * - 색만으로 상태를 구분하지 않는다. 항상 텍스트와 기호를 함께 쓴다.
+ * - 색만으로 상태를 구분하지 않는다. 항상 텍스트와 아이콘을 함께 쓴다.
  * - 터치 영역은 최소 44px 를 유지한다.
  */
 
 export const MIN_TOUCH_SIZE = 44;
 
-export function Screen({ children }: PropsWithChildren): JSX.Element {
+export function Screen({
+  hasBottomCta = false,
+  children,
+}: PropsWithChildren<{ hasBottomCta?: boolean }>): JSX.Element {
   return (
     <main
       style={{
         display: 'flex',
         flexDirection: 'column',
         minHeight: '100dvh',
-        // 하단 안전영역. CTA 가 홈 인디케이터에 가리지 않게 한다 (02 UX §5).
-        paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 16px)',
+        boxSizing: 'border-box',
+        // BottomCta 가 자체 하단 안전영역을 가지므로 이중 여백을 두지 않는다 (02 UX §5).
+        paddingBottom: hasBottomCta ? 0 : 'calc(env(safe-area-inset-bottom, 0px) + 16px)',
       }}
     >
       {children}
@@ -36,7 +41,11 @@ export function Section({ children }: PropsWithChildren): JSX.Element {
 
 export function LoadingState({ label }: { label: string }): JSX.Element {
   return (
-    <div role="status" aria-live="polite" style={{ padding: 24, color: '#6b7684' }}>
+    <div
+      role="status"
+      aria-live="polite"
+      style={{ padding: 24, fontSize: 15, color: colors.textSecondary }}
+    >
       {label}
     </div>
   );
@@ -52,9 +61,13 @@ export function EmptyState({
   action?: ReactNode;
 }): JSX.Element {
   return (
-    <div style={{ padding: '32px 20px', textAlign: 'center', color: '#6b7684' }}>
-      <p style={{ fontSize: 16, fontWeight: 600, color: '#333d4b', margin: '0 0 8px' }}>{title}</p>
-      {description != null && <p style={{ fontSize: 14, margin: '0 0 16px' }}>{description}</p>}
+    <div style={{ padding: '32px 20px', textAlign: 'center', color: colors.textSecondary }}>
+      <p style={{ fontSize: 16, fontWeight: 600, color: colors.textStrong, margin: '0 0 8px' }}>
+        {title}
+      </p>
+      {description != null && (
+        <p style={{ fontSize: 15, lineHeight: 1.5, margin: '0 0 16px' }}>{description}</p>
+      )}
       {action}
     </div>
   );
@@ -88,11 +101,40 @@ export function ErrorState({
         margin: '16px 20px',
         padding: 16,
         borderRadius: 12,
-        border: '1px solid #f4c7c3',
-        background: '#fff5f5',
+        border: `1px solid ${colors.borderDanger}`,
+        background: colors.surfaceDanger,
       }}
     >
-      <p style={{ margin: '0 0 12px', color: '#c23934', fontSize: 15 }}>⚠ {message}</p>
+      <p
+        style={{
+          display: 'flex',
+          alignItems: 'flex-start',
+          gap: 8,
+          margin: onRetry != null ? '0 0 12px' : 0,
+          color: colors.danger,
+          fontSize: 15,
+          lineHeight: 1.5,
+        }}
+      >
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+          style={{ flexShrink: 0, marginTop: 3 }}
+        >
+          <path
+            d="M8 1.75L14.5 13.25H1.5L8 1.75Z"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinejoin="round"
+          />
+          <path d="M8 6V9.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          <circle cx="8" cy="11.4" r="0.85" fill="currentColor" />
+        </svg>
+        <span>{message}</span>
+      </p>
       {onRetry != null && (
         <button
           type="button"
@@ -101,9 +143,9 @@ export function ErrorState({
             minHeight: MIN_TOUCH_SIZE,
             padding: '0 16px',
             borderRadius: 8,
-            border: '1px solid #c23934',
-            background: '#fff',
-            color: '#c23934',
+            border: `1px solid ${colors.danger}`,
+            background: colors.white,
+            color: colors.danger,
             fontSize: 15,
             fontWeight: 600,
             cursor: 'pointer',
@@ -157,6 +199,39 @@ export function AsyncBoundary<T>({
  * 국사편찬위원회 공식 서비스가 아니라는 고지 (09 §4, 하드게이트 P0).
  * 첫 화면과 설정에 반드시 노출한다.
  */
+/**
+ * 고른 오답 보기가 왜 틀렸는지 (01 PRD). 풀이 화면과 오답노트가 같은 모양을 쓴다.
+ * 해설은 서버가 보기 번호로 찾아 준 것만 보여 준다.
+ */
+export function ChoiceNote({ note }: { note: string }): JSX.Element {
+  return (
+    <div
+      style={{
+        marginTop: 12,
+        padding: '12px 14px',
+        borderRadius: 10,
+        border: `1px solid ${colors.borderDanger}`,
+        background: colors.surfaceDanger,
+      }}
+    >
+      <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: colors.danger }}>
+        내가 고른 보기
+      </p>
+      <p
+        style={{
+          margin: '6px 0 0',
+          fontSize: 15,
+          lineHeight: 1.6,
+          color: colors.textStrong,
+          wordBreak: 'keep-all',
+        }}
+      >
+        {note}
+      </p>
+    </div>
+  );
+}
+
 export function UnofficialNotice({ compact = false }: { compact?: boolean }): JSX.Element {
   return (
     <p
@@ -164,9 +239,9 @@ export function UnofficialNotice({ compact = false }: { compact?: boolean }): JS
         margin: compact ? '8px 20px 0' : '16px 20px',
         padding: compact ? 0 : '12px 14px',
         borderRadius: 8,
-        background: compact ? 'transparent' : '#f2f4f6',
-        color: '#6b7684',
-        fontSize: 13,
+        background: compact ? 'transparent' : colors.surfaceMuted,
+        color: colors.textSecondary,
+        fontSize: 15,
         lineHeight: 1.5,
       }}
     >
@@ -188,10 +263,10 @@ export function SettingsScreenNotice(): JSX.Element {
         margin: 0,
         padding: 14,
         borderRadius: 12,
-        background: '#f2f4f6',
-        color: '#6b7684',
-        fontSize: 13,
-        lineHeight: 1.7,
+        background: colors.surfaceMuted,
+        color: colors.textSecondary,
+        fontSize: 15,
+        lineHeight: 1.65,
       }}
     >
       이 서비스는 국사편찬위원회 공식 서비스가 아닌 비공식 학습 보조 서비스예요.
@@ -203,16 +278,52 @@ export function SettingsScreenNotice(): JSX.Element {
   );
 }
 
-/** 상태를 색이 아니라 텍스트와 기호로 구분한다 (공통 05 §3). */
+function StatusIcon({ tone }: { tone: 'correct' | 'wrong' | 'neutral' | 'warning' }): JSX.Element {
+  if (tone === 'correct') {
+    return (
+      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+        <path
+          d="M2.25 6.25L4.75 8.75L9.75 3.5"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (tone === 'wrong') {
+    return (
+      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+        <path d="M3 3L9 9M9 3L3 9" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (tone === 'warning') {
+    return (
+      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+        <path d="M6 2.25V6.75" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+        <circle cx="6" cy="9.25" r="0.95" fill="currentColor" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <circle cx="6" cy="6" r="2.2" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** 상태를 색이 아니라 텍스트와 아이콘으로 구분한다 (공통 05 §3). */
 export function StatusTag({
   tone,
   children,
 }: PropsWithChildren<{ tone: 'correct' | 'wrong' | 'neutral' | 'warning' }>): JSX.Element {
-  const styles: Record<typeof tone, { background: string; color: string; mark: string }> = {
-    correct: { background: '#e8f3ff', color: '#1b64da', mark: '○' },
-    wrong: { background: '#fff0f0', color: '#c23934', mark: '×' },
-    neutral: { background: '#f2f4f6', color: '#4e5968', mark: '·' },
-    warning: { background: '#fff8e1', color: '#8a6100', mark: '!' },
+  const styles: Record<typeof tone, { background: string; color: string }> = {
+    correct: { background: colors.surfaceCorrect, color: colors.primaryAccessible },
+    wrong: { background: colors.surfaceDangerTag, color: colors.danger },
+    neutral: { background: colors.surfaceMuted, color: colors.textSecondary },
+    warning: { background: colors.surfaceWarning, color: colors.warningText },
   };
   const style = styles[tone];
 
@@ -228,9 +339,12 @@ export function StatusTag({
         color: style.color,
         fontSize: 13,
         fontWeight: 600,
+        // 좁은 줄에서 태그가 "꺼/짐"처럼 세로로 접히지 않게 한다.
+        whiteSpace: 'nowrap',
+        flexShrink: 0,
       }}
     >
-      <span aria-hidden="true">{style.mark}</span>
+      <StatusIcon tone={tone} />
       {children}
     </span>
   );
@@ -252,26 +366,43 @@ export function ActionButton({
   disabled?: boolean;
   pending?: boolean;
   pendingLabel?: string;
-  variant?: 'primary' | 'secondary';
+  variant?: 'primary' | 'secondary' | 'danger';
 }>): JSX.Element {
-  const isPrimary = variant === 'primary';
+  const isDisabled = disabled || pending;
+  const isSecondary = variant === 'secondary';
+  const isDanger = variant === 'danger';
+
+  const background = isDisabled
+    ? colors.disabledBg
+    : isDanger
+      ? colors.danger
+      : isSecondary
+        ? colors.white
+        : colors.primary;
+  const color = isDisabled
+    ? colors.disabledText
+    : isSecondary
+      ? colors.textSecondary
+      : colors.white;
 
   return (
     <button
       type="button"
       onClick={onClick}
-      disabled={disabled || pending}
+      disabled={isDisabled}
       aria-busy={pending}
       style={{
         width: '100%',
         minHeight: 52,
+        padding: '0 16px',
+        boxSizing: 'border-box',
         borderRadius: 12,
-        border: isPrimary ? 'none' : '1px solid #d1d6db',
-        background: disabled || pending ? '#d1d6db' : isPrimary ? '#3182f6' : '#fff',
-        color: isPrimary ? '#fff' : '#4e5968',
+        border: isSecondary && !isDisabled ? `1px solid ${colors.borderStrong}` : 'none',
+        background,
+        color,
         fontSize: 17,
         fontWeight: 700,
-        cursor: disabled || pending ? 'not-allowed' : 'pointer',
+        cursor: isDisabled ? 'not-allowed' : 'pointer',
       }}
     >
       {pending ? pendingLabel : children}
@@ -286,11 +417,122 @@ export function BottomCta({ children }: PropsWithChildren): JSX.Element {
       style={{
         position: 'sticky',
         bottom: 0,
+        boxSizing: 'border-box',
         padding: '12px 20px calc(env(safe-area-inset-bottom, 0px) + 12px)',
         background: 'linear-gradient(to top, #fff 70%, rgba(255,255,255,0))',
       }}
     >
       {children}
+    </div>
+  );
+}
+
+const FOCUSABLE =
+  'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * 하단 시트 모달.
+ *
+ * 열리면 포커스를 시트로 옮기고, Tab 은 시트 안에서만 돈다. Escape 와 딤 영역 탭으로 닫고,
+ * 닫히면 연 버튼으로 포커스를 돌려준다. 뒤 화면은 스크롤되지 않는다 (공통 05 §3).
+ * `onDismiss` 가 null 이면 처리 중이라 닫지 않는다.
+ */
+export function BottomSheetDialog({
+  label,
+  onDismiss,
+  maxHeight = '80dvh',
+  children,
+}: PropsWithChildren<{
+  label: string;
+  onDismiss: (() => void) | null;
+  maxHeight?: string;
+}>): JSX.Element {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const dismissRef = useRef(onDismiss);
+
+  useEffect(() => {
+    dismissRef.current = onDismiss;
+  }, [onDismiss]);
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    panel?.focus();
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (panel == null) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        dismissRef.current?.();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const focusables = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (first == null || last == null) {
+        event.preventDefault();
+        panel.focus();
+      } else if (!panel.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && (active === first || active === panel)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      if (opener?.isConnected === true) opener.focus();
+    };
+  }, []);
+
+  return (
+    <div
+      onClick={(event) => {
+        if (event.target === event.currentTarget) dismissRef.current?.();
+      }}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: colors.backdrop,
+        display: 'flex',
+        justifyContent: 'center',
+        alignItems: 'flex-end',
+        zIndex: 100,
+      }}
+    >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        tabIndex={-1}
+        style={{
+          width: '100%',
+          maxWidth: 480,
+          boxSizing: 'border-box',
+          background: colors.white,
+          borderTopLeftRadius: 20,
+          borderTopRightRadius: 20,
+          padding: '20px 20px calc(env(safe-area-inset-bottom, 0px) + 20px)',
+          maxHeight,
+          overflowY: 'auto',
+          outline: 'none',
+        }}
+      >
+        {children}
+      </div>
     </div>
   );
 }

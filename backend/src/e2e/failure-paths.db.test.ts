@@ -578,8 +578,18 @@ describe('앱 종료 후 재진입 / 날짜 경계', () => {
     });
     expect(before.json<{ session: { studyDate: string } }>().session.studyDate).toBe('2026-08-17');
 
-    // UTC 8/17 15:00 = KST 8/18 00:00 (같은 UTC 날짜, 다른 KST 날짜)
+    // UTC 8/17 15:00 = KST 8/18 00:00. 유예창(09 §1)이라 전날 미완료 세션을 이어 준다.
     vi.setSystemTime(new Date('2026-08-17T15:00:00Z'));
+    token = await tokenFor('kst-boundary-user');
+    const carried = await app.inject({
+      method: 'POST',
+      url: '/v1/study/today',
+      headers: bearer(token),
+    });
+    expect(carried.json<{ session: { studyDate: string } }>().session.studyDate).toBe('2026-08-17');
+
+    // UTC 8/17 16:00 = KST 8/18 01:00 (같은 UTC 날짜, 다른 KST 날짜, 유예창 종료)
+    vi.setSystemTime(new Date('2026-08-17T16:00:00Z'));
     token = await tokenFor('kst-boundary-user');
     const after = await app.inject({
       method: 'POST',
