@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CHOICE_LABELS, rebalance, type RebalanceQuestion } from './rebalance-choices.ts';
+import { CHOICE_LABELS } from '../domain/questions.ts';
+import { rebalance, type RebalanceQuestion } from './rebalance-choices.ts';
 
 const CHOICES = ['가', '나', '다', '라', '마'];
 

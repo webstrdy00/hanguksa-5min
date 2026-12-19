@@ -5,6 +5,7 @@ import { issueAdminToken } from '../auth/admin-token.ts';
 import type { IdentityProvider, VerificationOutcome } from '../auth/identity-provider.ts';
 import { createTestClient, insertAdmin, insertQuestion, truncateAll } from '../db/test-helpers.ts';
 import { ERAS, TOPICS, ABILITIES } from '../db/schema/enums.ts';
+import { CHOICE_LABELS } from '../domain/questions.ts';
 import type { AppInstance } from '../http/types.ts';
 import type { AnswerResult, CompleteResult, SessionView } from '../services/study-session.ts';
 
@@ -51,7 +52,10 @@ function mockContent(index: number, revision: number): LocalContent {
     rightsType: 'self_created',
     ...(index % 2 === 0
       ? {
-          wrongAnswerNotes: ['MOCK distractor explanation'],
+          // 보기별 해설은 정답이 아닌 보기 번호로 시작해야 저장된다.
+          wrongAnswerNotes: [
+            `${CHOICE_LABELS[(((index + revision) % 5) + 1) % 5]} MOCK distractor explanation`,
+          ],
           memoryKeyword: `MOCK keyword ${revision}`,
           rightsNote: 'MOCK test fixture only',
           aiGenerationMeta: {

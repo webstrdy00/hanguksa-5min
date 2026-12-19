@@ -83,6 +83,48 @@ export function missingPublishRequirements(input: PublishRequirementInput): stri
   return missing;
 }
 
+/** 선택지 번호 라벨. 인덱스 0 이 ① 이다. */
+export const CHOICE_LABELS = ['①', '②', '③', '④', '⑤'] as const;
+
+/** "② …"처럼 시작하는 해설의 선택지 인덱스. 번호가 없으면 -1. */
+export function choiceLabelIndex(note: string): number {
+  return CHOICE_LABELS.findIndex((label) => note.startsWith(label));
+}
+
+/**
+ * 보기별 오답 해설이 어느 보기를 설명하는지 번호로 확인한다.
+ *
+ * 해설은 보기 번호로만 보기와 이어진다. 번호가 없거나 겹치거나 정답 번호이면
+ * 사용자에게 다른 보기의 해설을 보여 줄 수 있어서 저장 단계에서 막는다.
+ * 일부 보기에만 해설을 다는 것은 허용한다. 없는 보기는 공통 해설로 대신한다.
+ *
+ * 문제 목록을 돌려준다. 비어 있으면 통과다.
+ */
+export function wrongAnswerNoteProblems(
+  notes: readonly string[],
+  choiceCount: number,
+  correctIndex: number,
+): string[] {
+  const problems: string[] = [];
+  const seen = new Set<number>();
+  notes.forEach((note, position) => {
+    const index = choiceLabelIndex(note);
+    if (index < 0 || index >= choiceCount) {
+      problems.push(
+        `${position + 1}번째 해설이 보기 번호(①~${CHOICE_LABELS[choiceCount - 1]})로 시작하지 않아요.`,
+      );
+      return;
+    }
+    if (index === correctIndex) {
+      problems.push(`${CHOICE_LABELS[index]}는 정답이라 오답 해설을 달 수 없어요.`);
+    } else if (seen.has(index)) {
+      problems.push(`${CHOICE_LABELS[index]} 해설이 두 번 있어요.`);
+    }
+    seen.add(index);
+  });
+  return problems;
+}
+
 /**
  * 콘텐츠 출시 게이트 기준 (07 §4, 09 §5).
  * 앱인토스나 시험기관의 공식 요구량이 아니라 내부 권장치다.

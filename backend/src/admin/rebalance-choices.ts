@@ -1,3 +1,5 @@
+import { CHOICE_LABELS, choiceLabelIndex } from '../domain/questions.ts';
+
 /**
  * 정답 위치 균형화 (04 §5 품질 기준). questions:normalize CLI 가 쓴다.
  *
@@ -23,18 +25,11 @@ export interface RebalanceResult<T extends RebalanceQuestion> {
   skipped: number[];
 }
 
-/** 선택지 번호 라벨. 인덱스 0 이 ① 이다. */
-export const CHOICE_LABELS = ['①', '②', '③', '④', '⑤'] as const;
-
 /** 문항 내용으로 만든 안정적인 해시. 난수를 쓰면 재실행 결과가 달라진다. */
 function stableHash(text: string): number {
   let hash = 0;
   for (let i = 0; i < text.length; i += 1) hash = (hash * 31 + text.charCodeAt(i)) | 0;
   return Math.abs(hash);
-}
-
-function labelIndex(note: string): number {
-  return CHOICE_LABELS.findIndex((label) => note.startsWith(label));
 }
 
 /**
@@ -57,7 +52,7 @@ function remapNotes(
   const parsed: { index: number; body: string }[] = [];
   for (const note of notes) {
     if (typeof note !== 'string') return { ok: false };
-    const index = labelIndex(note);
+    const index = choiceLabelIndex(note);
     if (index < 0 || index >= choiceCount || index === correctIndex || seen.has(index)) {
       return { ok: false };
     }

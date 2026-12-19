@@ -9,7 +9,30 @@ import {
   missingPublishRequirements,
   nextRevisionNumber,
   requiresStatusReason,
+  wrongAnswerNoteProblems,
 } from './questions.ts';
+
+describe('wrongAnswerNoteProblems (보기별 해설 연결)', () => {
+  it('오답 보기마다 번호가 맞게 달린 해설은 통과한다. 일부 보기만 있어도 된다', () => {
+    expect(wrongAnswerNoteProblems(['① 가', '③ 다', '④ 라', '⑤ 마'], 5, 1)).toEqual([]);
+    expect(wrongAnswerNoteProblems(['⑤ 마'], 5, 0)).toEqual([]);
+    expect(wrongAnswerNoteProblems([], 5, 0)).toEqual([]);
+  });
+
+  it.each([
+    ['번호 없음', ['가 해설'], 0, '1번째 해설이 보기 번호(①~⑤)로 시작하지 않아요.'],
+    ['정답 번호', ['② 정답인데 오답 해설'], 1, '②는 정답이라 오답 해설을 달 수 없어요.'],
+    ['번호 중복', ['① 가', '① 또 가'], 4, '① 해설이 두 번 있어요.'],
+    ['보기 범위 밖', ['⑤ 마'], 0, '1번째 해설이 보기 번호(①~④)로 시작하지 않아요.'],
+  ] as const)('%s이면 저장할 수 없다', (_, notes, correctIndex, message) => {
+    const choiceCount = message.includes('④)') ? 4 : 5;
+    expect(wrongAnswerNoteProblems(notes, choiceCount, correctIndex)).toEqual([message]);
+  });
+
+  it('번호 앞에 공백이 있으면 번호로 읽지 않는다', () => {
+    expect(wrongAnswerNoteProblems([' ① 가'], 5, 1)).toHaveLength(1);
+  });
+});
 
 describe('상태 전이표 (04 §6 + 08 §1)', () => {
   const allowed: [QuestionStatus, QuestionStatus][] = [
