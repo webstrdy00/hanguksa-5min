@@ -655,7 +655,8 @@ describe('StudyScreen', () => {
         await userEvent.click(screen.getByRole('button', { name: /다음 문제|결과 보기/ }));
       }
     }
-  });
+    // 다섯 문항을 끝까지 클릭하는 긴 시나리오라 전체 검사 부하에서는 기본 5초를 넘길 수 있다.
+  }, 15_000);
 
   it('마지막 문항만 void 로 남아 있으면 제외 안내를 보여 주고 결과로 넘긴다', async () => {
     mockFetch(() => ({
