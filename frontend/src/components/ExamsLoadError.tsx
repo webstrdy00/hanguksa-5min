@@ -1,3 +1,4 @@
+import { colors } from '../theme.ts';
 import { ErrorState, Section } from './common.tsx';
 
 /**
@@ -20,7 +21,7 @@ export function ExamsLoadError({
           <Heading style={{ fontSize: 20, fontWeight: 700, margin: '0 0 4px' }}>
             시험 일정을 불러오지 못했어요
           </Heading>
-          <p style={{ color: '#4e5968', fontSize: 14, margin: 0 }}>
+          <p style={{ color: colors.textSecondary, fontSize: 15, lineHeight: 1.5, margin: 0 }}>
             일정이 없는 것이 아니라 잠시 불러오지 못했어요. 다시 시도해 주세요.
           </p>
         </div>

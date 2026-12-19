@@ -30,7 +30,7 @@ it.each([0, 4])(
       correctIndex: 2,
       selectedIndex,
       explanation: 'MOCK 해설',
-      memoryKeyword: null,
+      memoryKeyword: '광종 과거제',
       wrongCount: 1,
       intervalStep: 1,
       reviewDueAt: '2026-09-07T00:00:00Z',
@@ -51,9 +51,9 @@ it.each([0, 4])(
       </QueryClientProvider>,
     );
     await userEvent.click(await screen.findByRole('button', { name: '해설 보기' }, LOAD));
-    const selected = screen.getByText(`${item.choices[selectedIndex]} (내 선택)`);
-    const correct = screen.getByText('보기 다 (정답)');
-    const other = screen.getByText('보기 나');
+    const selected = screen.getByText(`${item.choices[selectedIndex]} (내 선택)`).closest('li')!;
+    const correct = screen.getByText('보기 다 (정답)').closest('li')!;
+    const other = screen.getByText('보기 나').closest('li')!;
     expect(selected.style.backgroundColor).toBe('rgb(255, 245, 245)');
     expect(selected.style.borderColor).toBe('rgb(194, 57, 52)');
     expect(selected.style.color).toBe('rgb(194, 57, 52)');
@@ -61,6 +61,8 @@ it.each([0, 4])(
     expect(correct.style.borderColor).toBe('rgb(27, 100, 218)');
     expect(other.style.backgroundColor).toBe('rgb(255, 255, 255)');
     expect(other.style.fontWeight).toBe('400');
+    expect(correct.textContent).toContain('③');
+    expect(screen.getByText('기억 키워드 · 광종 과거제')).toBeTruthy();
     expect(screen.queryAllByText(/\(내 선택\)/)).toHaveLength(1);
     // 접고 다시 열어도 과거 선택과 정답 표시를 유지한다.
     await userEvent.click(screen.getByRole('button', { name: '해설 접기' }));
@@ -103,7 +105,7 @@ it('시대 필터로 비었을 때는 그 시대 기준으로 안내하고 전�
 
   await userEvent.click(screen.getByRole('button', { name: '전체 오답 보기' }));
   expect(await screen.findByText('틀린 문항이 없어요')).toBeTruthy();
-  expect(screen.getByRole('tab', { name: '전체' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByRole('button', { name: '전체' }).getAttribute('aria-pressed')).toBe('true');
   expect(requested[requested.length - 1]).toContain('status=all');
   client.clear();
 }, 15_000);
@@ -131,7 +133,9 @@ it('주소의 시대·탭 필터로 바로 연다', async () => {
 
   expect(await screen.findByText('고려 시대에 복습한 문항이 없어요', {}, LOAD)).toBeTruthy();
   expect(screen.getByRole('button', { name: '고려' }).getAttribute('aria-pressed')).toBe('true');
-  expect(screen.getByRole('tab', { name: '복습완료' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByRole('button', { name: '복습완료' }).getAttribute('aria-pressed')).toBe(
+    'true',
+  );
   expect(requested[0]?.searchParams.get('era')).toBe('goryeo');
   expect(requested[0]?.searchParams.get('status')).toBe('reviewed');
   client.clear();

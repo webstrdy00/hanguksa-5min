@@ -16,6 +16,7 @@ import {
   StatusTag,
   UnofficialNotice,
 } from '../components/common.tsx';
+import { colors } from '../theme.ts';
 
 /**
  * 홈 (02 UX §3).
@@ -65,12 +66,13 @@ export function HomeScreen(): JSX.Element {
   }
 
   return (
-    <Screen>
+    <Screen hasBottomCta={exams.data != null}>
       <AsyncBoundary query={exams} loadingLabel="오늘 할 일을 불러오고 있어요">
         {(data) => {
           const goal = data.goal;
           const needsReselection = goal.needsReselection;
           const hasSelectable = data.exams.some((exam) => exam.selectable);
+          const isExamDay = goal.exam != null && goal.exam.dday === 0;
 
           return (
             <>
@@ -82,7 +84,14 @@ export function HomeScreen(): JSX.Element {
                       <h1 style={{ fontSize: 22, fontWeight: 700, margin: '12px 0 4px' }}>
                         다음 시험을 선택해요
                       </h1>
-                      <p style={{ color: '#4e5968', fontSize: 14, margin: 0 }}>
+                      <p
+                        style={{
+                          color: colors.textSecondary,
+                          fontSize: 15,
+                          lineHeight: 1.5,
+                          margin: 0,
+                        }}
+                      >
                         {hasSelectable
                           ? '시험이 끝났거나 일정이 바뀌었어요.'
                           : '시험이 끝났거나 일정이 바뀌었어요. 다음 공식 일정은 아직 올라오지 않았어요.'}
@@ -90,13 +99,20 @@ export function HomeScreen(): JSX.Element {
                     </>
                   ) : goal.exam == null ? (
                     <>
-                      <p style={{ color: '#4e5968', fontSize: 14, margin: '0 0 4px' }}>
+                      <p style={{ color: colors.textSecondary, fontSize: 15, margin: '0 0 4px' }}>
                         목표 심화 {goal.targetGrade}급
                       </p>
                       <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0, lineHeight: 1.35 }}>
                         시험 회차는 아직 안 정했어요
                       </h1>
-                      <p style={{ color: '#4e5968', fontSize: 14, margin: '4px 0 0' }}>
+                      <p
+                        style={{
+                          color: colors.textSecondary,
+                          fontSize: 15,
+                          lineHeight: 1.5,
+                          margin: '4px 0 0',
+                        }}
+                      >
                         {hasSelectable
                           ? '지금 고를 수 있는 회차가 있어요.'
                           : '공식 일정이 올라오면 고를 수 있어요.'}
@@ -108,7 +124,7 @@ export function HomeScreen(): JSX.Element {
                             display: 'inline-flex',
                             alignItems: 'center',
                             minHeight: MIN_TOUCH_SIZE,
-                            color: '#3182f6',
+                            color: colors.primaryAccessible,
                             fontSize: 15,
                             fontWeight: 600,
                           }}
@@ -117,16 +133,53 @@ export function HomeScreen(): JSX.Element {
                         </Link>
                       )}
                     </>
-                  ) : (
+                  ) : isExamDay ? (
                     <>
-                      <p style={{ color: '#4e5968', fontSize: 14, margin: '0 0 4px' }}>
+                      <p style={{ color: colors.textSecondary, fontSize: 15, margin: '0 0 4px' }}>
                         제{goal.exam.round}회 심화 · {goal.exam.examDate}
                       </p>
-                      <h1 style={{ fontSize: 32, fontWeight: 800, margin: 0, lineHeight: 1.2 }}>
+                      <h1 style={{ fontSize: 28, fontWeight: 700, margin: 0, lineHeight: 1.25 }}>
+                        오늘 시험이에요
+                      </h1>
+                      <p
+                        style={{
+                          color: colors.textSecondary,
+                          fontSize: 15,
+                          lineHeight: 1.5,
+                          margin: '6px 0 0',
+                        }}
+                      >
+                        지금까지 꾸준히 준비했어요. 시험 잘 보고 오세요.
+                      </p>
+                      {goal.targetGrade != null && (
+                        <p style={{ color: colors.textSecondary, fontSize: 15, margin: '6px 0 0' }}>
+                          목표 심화 {goal.targetGrade}급
+                        </p>
+                      )}
+                      <Link
+                        to="/onboarding"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          minHeight: MIN_TOUCH_SIZE,
+                          color: colors.primaryAccessible,
+                          fontSize: 15,
+                          fontWeight: 600,
+                        }}
+                      >
+                        다음 회차 고르기
+                      </Link>
+                    </>
+                  ) : (
+                    <>
+                      <p style={{ color: colors.textSecondary, fontSize: 15, margin: '0 0 4px' }}>
+                        제{goal.exam.round}회 심화 · {goal.exam.examDate}
+                      </p>
+                      <h1 style={{ fontSize: 32, fontWeight: 700, margin: 0, lineHeight: 1.2 }}>
                         D-{goal.exam.dday}
                       </h1>
                       {goal.targetGrade != null && (
-                        <p style={{ color: '#4e5968', fontSize: 14, margin: '6px 0 0' }}>
+                        <p style={{ color: colors.textSecondary, fontSize: 15, margin: '6px 0 0' }}>
                           목표 심화 {goal.targetGrade}급
                         </p>
                       )}
@@ -143,14 +196,21 @@ export function HomeScreen(): JSX.Element {
                         marginTop: 24,
                         padding: 20,
                         borderRadius: 16,
-                        background: '#f0f6ff',
+                        background: colors.surfaceAccent,
                       }}
                     >
                       <h2 style={{ fontSize: 18, fontWeight: 700, margin: '0 0 4px' }}>
                         {carriedOver ? '어제의 5문제' : '오늘의 5문제'}
                       </h2>
                       {yesterdayClosed && (
-                        <p style={{ color: '#4e5968', fontSize: 14, margin: '0 0 4px' }}>
+                        <p
+                          style={{
+                            color: colors.textSecondary,
+                            fontSize: 15,
+                            lineHeight: 1.5,
+                            margin: '0 0 4px',
+                          }}
+                        >
                           어제 학습은 새벽 1시에 마감됐어요. 오늘 5문제로 다시 이어가요.
                         </p>
                       )}
@@ -159,12 +219,26 @@ export function HomeScreen(): JSX.Element {
                           <StatusTag tone="correct">오늘 학습 완료</StatusTag>
                         </p>
                       ) : inProgress ? (
-                        <p style={{ color: '#4e5968', fontSize: 14, margin: 0 }}>
+                        <p
+                          style={{
+                            color: colors.textSecondary,
+                            fontSize: 15,
+                            lineHeight: 1.5,
+                            margin: 0,
+                          }}
+                        >
                           {carriedOver && '새벽 1시 전에 마치면 어제 학습으로 기록돼요. '}
                           {validCount}문제 중 {answeredCount}문제를 풀었어요.
                         </p>
                       ) : (
-                        <p style={{ color: '#4e5968', fontSize: 14, margin: 0 }}>
+                        <p
+                          style={{
+                            color: colors.textSecondary,
+                            fontSize: 15,
+                            lineHeight: 1.5,
+                            margin: 0,
+                          }}
+                        >
                           틀린 시대는 자동으로 다시 나와요.
                         </p>
                       )}
@@ -182,14 +256,26 @@ export function HomeScreen(): JSX.Element {
                             margin: '20px 0 0',
                           }}
                         >
-                          <div style={{ padding: 16, borderRadius: 12, background: '#f9fafb' }}>
-                            <dt style={{ color: '#4e5968', fontSize: 13 }}>연속 학습</dt>
+                          <div
+                            style={{
+                              padding: 16,
+                              borderRadius: 12,
+                              background: colors.surfaceSubtle,
+                            }}
+                          >
+                            <dt style={{ color: colors.textSecondary, fontSize: 13 }}>연속 학습</dt>
                             <dd style={{ margin: '4px 0 0', fontSize: 20, fontWeight: 700 }}>
                               {stats.streak.days}일
                             </dd>
                           </div>
-                          <div style={{ padding: 16, borderRadius: 12, background: '#f9fafb' }}>
-                            <dt style={{ color: '#4e5968', fontSize: 13 }}>취약 시대</dt>
+                          <div
+                            style={{
+                              padding: 16,
+                              borderRadius: 12,
+                              background: colors.surfaceSubtle,
+                            }}
+                          >
+                            <dt style={{ color: colors.textSecondary, fontSize: 13 }}>취약 시대</dt>
                             <dd style={{ margin: '4px 0 0', fontSize: 15, fontWeight: 600 }}>
                               {stats.summary.weakEras.length === 0
                                 ? '아직 없어요'
@@ -211,11 +297,18 @@ export function HomeScreen(): JSX.Element {
                           marginTop: 20,
                           padding: 14,
                           borderRadius: 12,
-                          background: '#fff8e1',
+                          background: colors.surfaceWarning,
                         }}
                       >
                         <StatusTag tone="warning">정정 안내</StatusTag>
-                        <p style={{ margin: '8px 0 0', fontSize: 14, color: '#8a6100' }}>
+                        <p
+                          style={{
+                            margin: '8px 0 0',
+                            fontSize: 15,
+                            lineHeight: 1.5,
+                            color: colors.warningText,
+                          }}
+                        >
                           {corrections.data.corrections[0]?.message}
                         </p>
                       </div>
@@ -295,9 +388,9 @@ function HomeLink({ to, label }: { to: string; label: string }): JSX.Element {
         alignItems: 'center',
         justifyContent: 'center',
         borderRadius: 12,
-        border: '1px solid #e5e8eb',
-        color: '#4e5968',
-        fontSize: 14,
+        border: `1px solid ${colors.border}`,
+        color: colors.textSecondary,
+        fontSize: 15,
         fontWeight: 600,
         textDecoration: 'none',
       }}

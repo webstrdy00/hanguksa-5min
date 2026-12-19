@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { trackScreen } from '../analytics/events.ts';
 import { useExams, useUpdateGoal } from '../api/hooks.ts';
@@ -15,6 +14,7 @@ import {
   UnofficialNotice,
 } from '../components/common.tsx';
 import { ExamsLoadError } from '../components/ExamsLoadError.tsx';
+import { colors, formatDday } from '../theme.ts';
 
 /**
  * 온보딩 (02 UX §3).
@@ -72,14 +72,14 @@ export function OnboardingScreen(): JSX.Element {
   };
 
   return (
-    <Screen>
+    <Screen hasBottomCta={!exams.isError && exams.data != null}>
       <Section>
         <h1 style={{ fontSize: 24, fontWeight: 700, margin: '32px 0 8px', lineHeight: 1.35 }}>
           {!hasGoal ? (
             <>
               시험일까지
               <br />
-              하루 5분이면 충분해요
+              하루 5분씩 이어가요
             </>
           ) : goal.needsReselection ? (
             '목표 회차를 다시 골라주세요'
@@ -87,7 +87,9 @@ export function OnboardingScreen(): JSX.Element {
             '목표를 바꿀 수 있어요'
           )}
         </h1>
-        <p style={{ color: '#4e5968', fontSize: 15, margin: '0 0 8px' }}>
+        <p
+          style={{ color: colors.textSecondary, fontSize: 15, lineHeight: 1.5, margin: '0 0 8px' }}
+        >
           {hasGoal
             ? '지금까지의 학습 기록은 그대로 남아요.'
             : '목표를 고르면 매일 5문제를 준비해 드려요.'}
@@ -116,11 +118,13 @@ export function OnboardingScreen(): JSX.Element {
                         alignItems: 'center',
                         gap: 12,
                         minHeight: 64,
-                        padding: '0 16px',
+                        padding: '12px 16px',
+                        boxSizing: 'border-box',
                         marginBottom: 8,
                         borderRadius: 12,
-                        border: `1px solid ${chosenGrade === item.value ? '#3182f6' : '#e5e8eb'}`,
-                        background: chosenGrade === item.value ? '#f0f6ff' : '#fff',
+                        border: `1px solid ${chosenGrade === item.value ? colors.primary : colors.border}`,
+                        background:
+                          chosenGrade === item.value ? colors.surfaceAccent : colors.white,
                         cursor: 'pointer',
                       }}
                     >
@@ -129,13 +133,17 @@ export function OnboardingScreen(): JSX.Element {
                         name="grade"
                         checked={chosenGrade === item.value}
                         onChange={() => setGrade(item.value)}
-                        style={{ width: 20, height: 20 }}
+                        style={{ width: 20, height: 20, flexShrink: 0 }}
                       />
                       <span>
                         <strong style={{ display: 'block', fontSize: 16 }}>
                           심화 {item.label}
                         </strong>
-                        <span style={{ color: '#4e5968', fontSize: 13 }}>{item.description}</span>
+                        <span
+                          style={{ color: colors.textSecondary, fontSize: 15, lineHeight: 1.45 }}
+                        >
+                          {item.description}
+                        </span>
                       </span>
                     </label>
                   ))}
@@ -149,8 +157,8 @@ export function OnboardingScreen(): JSX.Element {
 
                 {selectable.length === 0 && (
                   <EmptyState
-                    title="지금 신청할 수 있는 회차가 없어요"
-                    // 알림은 보류 중이다. 약속할 수 없는 알림 대신 다시 확인할 곳을 알려 준다.
+                    title="다음 시험 일정이 올라오면 고를 수 있어요"
+                    // 알림은 보류 중이다. 약속할 수 없는 알림 대신 먼저 시작할 수 있음을 알려 준다.
                     description="공식 일정이 올라오면 이 화면에서 고를 수 있어요."
                   />
                 )}
@@ -162,7 +170,7 @@ export function OnboardingScreen(): JSX.Element {
                       checked={chosenExam === exam.id}
                       onSelect={() => setExamChoice(exam.id)}
                       title={`제${exam.round}회 심화`}
-                      description={`${exam.examDate} · D-${exam.dday}`}
+                      description={`${exam.examDate} · ${formatDday(exam.dday)}`}
                     />
                   ))}
                   <ChoiceOption
@@ -213,11 +221,12 @@ function ChoiceOption({
         alignItems: 'center',
         gap: 12,
         minHeight: MIN_TOUCH_SIZE + 16,
-        padding: '8px 16px',
+        padding: '12px 16px',
+        boxSizing: 'border-box',
         marginBottom: 8,
         borderRadius: 12,
-        border: `1px solid ${checked ? '#3182f6' : '#e5e8eb'}`,
-        background: checked ? '#f0f6ff' : '#fff',
+        border: `1px solid ${checked ? colors.primary : colors.border}`,
+        background: checked ? colors.surfaceAccent : colors.white,
         cursor: 'pointer',
       }}
     >
@@ -230,7 +239,9 @@ function ChoiceOption({
       />
       <span>
         <strong style={{ display: 'block', fontSize: 16 }}>{title}</strong>
-        <span style={{ color: '#4e5968', fontSize: 13 }}>{description}</span>
+        <span style={{ color: colors.textSecondary, fontSize: 15, lineHeight: 1.45 }}>
+          {description}
+        </span>
       </span>
     </label>
   );

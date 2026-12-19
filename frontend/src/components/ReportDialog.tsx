@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { useReportQuestion } from '../api/hooks.ts';
 import { REPORT_REASONS, REPORT_REASON_LABELS, type ReportReason } from '../api/types.ts';
+import { colors } from '../theme.ts';
 import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './common.tsx';
 
 /**
  * 오류 제보 (06 백로그 P0, 08 §2).
  *
  * 사용자가 고른 답은 보내지 않는다. 서버도 저장하지 않는다 (08 §2).
- * 사유는 라디오로 고르고 보충 설명만 선택 입력이다.
+ * 사유는 라디오로 고르고 보충 설명만 선택 입력이다. 운영 데이터 편향을 막기 위해 기본 선택을 두지 않는다.
  */
 export function ReportDialog({
   questionRevisionId,
@@ -16,12 +17,13 @@ export function ReportDialog({
   questionRevisionId: string;
   onClose: () => void;
 }): JSX.Element {
-  const [reason, setReason] = useState<ReportReason>('wrong_answer');
+  const [reason, setReason] = useState<ReportReason | null>(null);
   const [detail, setDetail] = useState('');
   const [done, setDone] = useState(false);
   const report = useReportQuestion();
 
   const submit = (): void => {
+    if (reason == null) return;
     report.mutate(
       {
         questionRevisionId,
@@ -37,7 +39,14 @@ export function ReportDialog({
       {done ? (
         <>
           <h2 style={{ fontSize: 18, margin: '0 0 8px' }}>제보를 받았어요</h2>
-          <p style={{ color: '#4e5968', fontSize: 14, margin: '0 0 20px' }}>
+          <p
+            style={{
+              color: colors.textSecondary,
+              fontSize: 15,
+              lineHeight: 1.5,
+              margin: '0 0 20px',
+            }}
+          >
             검토 후 반영할게요. 이미 푼 기록과 연속 학습일은 그대로 유지돼요.
           </p>
           <ActionButton onClick={onClose}>닫기</ActionButton>
@@ -45,7 +54,14 @@ export function ReportDialog({
       ) : (
         <>
           <h2 style={{ fontSize: 18, margin: '0 0 4px' }}>어떤 문제가 있나요?</h2>
-          <p style={{ color: '#4e5968', fontSize: 13, margin: '0 0 16px' }}>
+          <p
+            style={{
+              color: colors.textSecondary,
+              fontSize: 15,
+              lineHeight: 1.5,
+              margin: '0 0 16px',
+            }}
+          >
             고른 답은 전송되지 않아요.
           </p>
 
@@ -76,7 +92,7 @@ export function ReportDialog({
             ))}
           </fieldset>
 
-          <label style={{ display: 'block', fontSize: 14, marginBottom: 6 }}>
+          <label style={{ display: 'block', fontSize: 15, marginBottom: 6 }}>
             보충 설명 (선택)
             <textarea
               value={detail}
@@ -89,7 +105,7 @@ export function ReportDialog({
                 marginTop: 6,
                 padding: 12,
                 borderRadius: 8,
-                border: '1px solid #d1d6db',
+                border: `1px solid ${colors.borderStrong}`,
                 fontSize: 15,
                 fontFamily: 'inherit',
                 resize: 'vertical',
@@ -102,10 +118,11 @@ export function ReportDialog({
 
           <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
             <ActionButton variant="secondary" onClick={onClose}>
-              취소
+              닫기
             </ActionButton>
             <ActionButton
               onClick={submit}
+              disabled={reason == null}
               pending={report.isPending}
               pendingLabel="보내는 중이에요"
             >

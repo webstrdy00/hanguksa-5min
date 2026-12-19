@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   useCompleteSession,
   usePracticeStatus,
+  useProgress,
   useStudySession,
   type StudyKind,
 } from '../api/hooks.ts';
@@ -27,6 +28,7 @@ import {
   Section,
   StatusTag,
 } from '../components/common.tsx';
+import { colors } from '../theme.ts';
 import { wrongNotesPath } from './wrong-notes-path.ts';
 
 /**
@@ -63,6 +65,12 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
   // 추가 연습 버튼이 없을 때는 "홈으로"가 주 행동이다. 버튼과 같은 쿼리를 공유한다.
   const practice = usePracticeStatus(view?.session.completedAt != null);
   const practiceAvailable = practiceAction(practice.data).type !== 'none';
+  // 이미 완료한 결과를 다시 열면 complete 응답이 없어 streak 가 빠진다. progress 로 보완한다.
+  const completedInSession =
+    view != null && complete.data?.session.id === view.session.id ? complete.data : undefined;
+  const progress = useProgress(
+    !isPractice && view?.session.completedAt != null && completedInSession == null,
+  );
 
   useEffect(() => {
     trackScreen(isPractice ? 'extra_practice_result' : 'result');
@@ -123,8 +131,14 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
     );
   }, [client, sessionId, alreadyCompleted, allAnswered, complete]);
 
+  const showsBottomCta =
+    view != null &&
+    (completedInSession != null ||
+      view.session.completedAt != null ||
+      view.items.some((item) => !item.voided && !item.answered));
+
   return (
-    <Screen>
+    <Screen hasBottomCta={showsBottomCta}>
       <AsyncBoundary
         query={{
           data: view,
@@ -161,7 +175,11 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
               : { score: data.session.score, validCount: data.session.validCount };
           const { score, validCount } = scored;
           // 추가 연습은 streak 를 바꾸지 않는다. 완료 응답에 든 값도 표시하지 않는다.
-          const streakDays = isPractice ? undefined : completed?.streak.days;
+          const progressStreak = progress.data?.streak?.days;
+          const streakDays = isPractice
+            ? undefined
+            : (completed?.streak.days ??
+              (progressStreak != null && progressStreak > 0 ? progressStreak : undefined));
 
           if (!isCompleted && remaining > 0) {
             return (
@@ -214,23 +232,38 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
                 <div style={{ paddingTop: 40, textAlign: 'center' }}>
                   {/* 스크린리더가 화면 제목으로 찾을 수 있게 제목 요소로 둔다. */}
                   <h1
-                    style={{ color: '#4e5968', fontSize: 15, fontWeight: 400, margin: '0 0 8px' }}
+                    style={{
+                      color: colors.textSecondary,
+                      fontSize: 15,
+                      fontWeight: 400,
+                      margin: '0 0 8px',
+                    }}
                   >
                     {isPractice ? `추가 연습 ${data.session.practiceRound}회 결과` : '오늘의 결과'}
                   </h1>
                   {validCount > 0 ? (
-                    <p style={{ fontSize: 40, fontWeight: 800, margin: 0, lineHeight: 1.1 }}>
+                    <p style={{ fontSize: 40, fontWeight: 700, margin: 0, lineHeight: 1.1 }}>
                       {score}
-                      <span style={{ fontSize: 22, color: '#4e5968' }}> / {validCount}</span>
+                      <span style={{ fontSize: 22, color: colors.textSecondary }}>
+                        {' '}
+                        / {validCount}
+                      </span>
                     </p>
                   ) : (
                     // 모두 제외된 경우 0/0 같은 점수를 보여 주지 않는다.
                     <>
                       <p style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>채점 대상 없음</p>
-                      <p style={{ margin: '12px 0 0' }}>
+                      <p style={{ margin: '12px 0 0', fontSize: 15 }}>
                         {isPractice ? '추가 연습을 마쳤어요.' : '오늘 학습을 마쳤어요.'}
                       </p>
-                      <p style={{ marginTop: 12, color: '#4e5968', fontSize: 15 }}>
+                      <p
+                        style={{
+                          marginTop: 12,
+                          color: colors.textSecondary,
+                          fontSize: 15,
+                          lineHeight: 1.5,
+                        }}
+                      >
                         모든 문항이 제외되어 채점 대상 문항이 없어요.
                       </p>
                     </>
@@ -250,9 +283,9 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
                       marginTop: 24,
                       padding: 14,
                       borderRadius: 12,
-                      background: '#fff8e1',
-                      color: '#8a6100',
-                      fontSize: 14,
+                      background: colors.surfaceWarning,
+                      color: colors.warningText,
+                      fontSize: 15,
                       lineHeight: 1.5,
                     }}
                   >
@@ -269,21 +302,35 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
                       marginTop: 24,
                       padding: 18,
                       borderRadius: 14,
-                      background: '#f9fafb',
+                      background: colors.surfaceSubtle,
                     }}
                   >
                     <h2 style={{ fontSize: 16, fontWeight: 700, margin: '0 0 10px' }}>
                       내일은 이렇게 준비해요
                     </h2>
                     {wrongEras.length === 0 ? (
-                      <p style={{ margin: 0, fontSize: 15, color: '#4e5968' }}>
+                      <p
+                        style={{
+                          margin: 0,
+                          fontSize: 15,
+                          color: colors.textSecondary,
+                          lineHeight: 1.6,
+                        }}
+                      >
                         {voidedCount > 0
                           ? '채점에 포함된 문항은 모두 맞혔어요.'
                           : '오늘은 모두 맞혔어요.'}{' '}
                         내일도 복습 일정과 학습 기록에 맞춰 5문제를 준비해요.
                       </p>
                     ) : (
-                      <p style={{ margin: 0, fontSize: 15, color: '#4e5968', lineHeight: 1.6 }}>
+                      <p
+                        style={{
+                          margin: 0,
+                          fontSize: 15,
+                          color: colors.textSecondary,
+                          lineHeight: 1.6,
+                        }}
+                      >
                         {wrongEras.map((era) => ERA_LABELS[era] ?? era).join(', ')} 문항{' '}
                         {wrongItems.length}개를 틀렸어요. 오답은 복습 일정에 따라 일부씩 다시
                         나와요.
@@ -312,10 +359,10 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
                                 minHeight: 44,
                                 padding: '0 14px',
                                 borderRadius: 999,
-                                border: '1px solid #e5e8eb',
-                                background: '#fff',
-                                color: '#333d4b',
-                                fontSize: 14,
+                                border: `1px solid ${colors.border}`,
+                                background: colors.white,
+                                color: colors.textStrong,
+                                fontSize: 15,
                                 fontWeight: 600,
                                 textDecoration: 'none',
                               }}

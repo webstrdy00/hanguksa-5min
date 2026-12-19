@@ -61,6 +61,7 @@ export interface SessionItem {
   /** 답한 문항에만 내려온다. 풀기 전에는 서버가 보내지 않는다. */
   correctIndex?: number;
   explanation?: string;
+  memoryKeyword?: string | null;
 }
 
 export interface SessionResponse {

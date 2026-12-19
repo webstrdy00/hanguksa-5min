@@ -325,6 +325,29 @@ describe('홈', () => {
     expect(screen.queryByRole('button', { name: /5문제 더 풀기/ })).toBeNull();
   });
 
+  it('시험 당일에는 D-0 대신 응원 문구와 다음 회차 안내를 보여준다', async () => {
+    routeFetch({
+      'GET /v1/exams': () =>
+        Response.json({
+          ...exams,
+          today: '2027-02-07',
+          goal: {
+            ...exams.goal,
+            exam: { ...exams.goal.exam, dday: 0 },
+          },
+        }),
+      'GET /v1/progress': () => Response.json(progress),
+      'GET /v1/corrections': () => Response.json({ corrections: [] }),
+      'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+    });
+    renderAt('/');
+
+    await screen.findByRole('heading', { name: '오늘 시험이에요' });
+    expect(screen.getByText(/시험 잘 보고 오세요/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: '다음 회차 고르기' })).toBeTruthy();
+    expect(screen.queryByText(/D-0/)).toBeNull();
+  });
+
   it('오늘 학습을 마치면 완료 표시와 추가 연습·결과 보기를 보여준다', async () => {
     homeRoutes(status());
     renderAt('/');

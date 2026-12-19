@@ -237,7 +237,7 @@ it('일정 조회 실패는 회차 없음이 아니라 조회 실패로 안내�
     await screen.findByRole('heading', { name: '시험 일정을 불러오지 못했어요', level: 2 }),
   ).toBeTruthy();
   expect(screen.getByRole('button', { name: '다시 시도' })).toBeTruthy();
-  expect(screen.queryByText('지금 신청할 수 있는 회차가 없어요')).toBeNull();
+  expect(screen.queryByText('다음 시험 일정이 올라오면 고를 수 있어요')).toBeNull();
   expect(screen.queryByRole('button', { name: '바로 시작하기' })).toBeNull();
 });
 
@@ -250,7 +250,7 @@ it('고를 회차가 정말 없으면 알림을 약속하지 않고 이 화면�
     }),
   );
 
-  expect(await screen.findByText('지금 신청할 수 있는 회차가 없어요')).toBeTruthy();
+  expect(await screen.findByText('다음 시험 일정이 올라오면 고를 수 있어요')).toBeTruthy();
   expect(screen.getByText('공식 일정이 올라오면 이 화면에서 고를 수 있어요.')).toBeTruthy();
   expect(screen.queryByText(/알려드릴게요/)).toBeNull();
   expect(screen.queryByText('시험 일정을 불러오지 못했어요')).toBeNull();
@@ -279,4 +279,19 @@ it('첫 화면에서 일정 조회가 실패하면 홈의 실패 안내로 보�
   expect(calls).toBe(settled);
   expect(screen.getByRole('heading', { name: '테스트 홈' })).toBeTruthy();
   expect(screen.queryByText('오늘 할 일을 불러오고 있어요')).toBeNull();
+});
+
+it('시험 당일 회차는 D-0 대신 오늘 시험으로 표시하고 결과 보장 문구를 쓰지 않는다', async () => {
+  renderExamsResult('/onboarding', () =>
+    Response.json({
+      today: '2027-02-07',
+      exams: [{ ...goalExam, dday: 0 }],
+      goal: { targetGrade: null, exam: null, needsReselection: false },
+    }),
+  );
+
+  expect(await screen.findByText('2027-02-07 · 오늘 시험')).toBeTruthy();
+  expect(screen.queryByText(/D-0/)).toBeNull();
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('하루 5분씩 이어가요');
+  expect(screen.queryByText(/충분해요/)).toBeNull();
 });

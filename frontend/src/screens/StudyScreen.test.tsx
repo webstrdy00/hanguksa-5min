@@ -775,10 +775,16 @@ describe('StudyScreen', () => {
       expect(screen.getByText('문항 0 입니다')).toBeTruthy();
     });
 
+    const bar = screen.getByRole('progressbar', { name: '문제 진행' });
+    expect(bar.getAttribute('aria-valuetext')).toBe('5문제 중 1번째');
+
     await userEvent.click(screen.getByRole('button', { name: '오류 제보' }));
 
     expect(screen.getByRole('dialog', { name: '문항 오류 제보' })).toBeTruthy();
     expect(screen.getByText('고른 답은 전송되지 않아요.')).toBeTruthy();
+    // 기본 선택이 없어 사유를 고르기 전에는 제출할 수 없다.
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '제보하기' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: '닫기' })).toBeTruthy();
   });
 });
 

@@ -107,3 +107,25 @@ it('Tab 은 시트 안에서만 돌고, 처리 중(onDismiss=null)에는 Escape 
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(screen.getByRole('dialog', { name: '테스트 시트' })).toBeTruthy();
 });
+
+it('딤 영역을 탭하면 닫히고, 처리 중(onDismiss=null)에는 닫히지 않는다', () => {
+  const dismiss = vi.fn();
+  render(<SheetHarness dismiss={dismiss} />);
+  fireEvent.click(screen.getByRole('button', { name: '시트 열기' }));
+  const dialog = screen.getByRole('dialog', { name: '테스트 시트' });
+  const backdrop = dialog.parentElement!;
+
+  // 시트 내부 클릭으로는 닫히지 않는다.
+  fireEvent.click(dialog);
+  expect(dismiss).not.toHaveBeenCalled();
+
+  fireEvent.click(backdrop);
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  cleanup();
+  render(<SheetHarness dismiss={null} />);
+  fireEvent.click(screen.getByRole('button', { name: '시트 열기' }));
+  fireEvent.click(screen.getByRole('dialog', { name: '테스트 시트' }).parentElement!);
+  expect(screen.getByRole('dialog', { name: '테스트 시트' })).toBeTruthy();
+});

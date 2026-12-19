@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ApiError, request, setAccessToken } from '../api/client.ts';
+import { colors } from '../theme.ts';
 import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './common.tsx';
 
 /**
@@ -9,7 +10,7 @@ import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './c
  * - "삭제됐다"고 화면에서만 알리지 않는다. 서버가 만든 job 상태를 보여준다.
  * - 삭제 후에는 토큰을 즉시 버려 이후 요청이 나가지 않게 한다.
  *
- * 다크패턴은 쓰지 않는다. 취소가 기본이고 삭제 버튼을 숨기거나 미루지 않는다 (02 UX §5).
+ * 다크패턴은 쓰지 않는다. 닫기가 기본이고 삭제 버튼을 숨기거나 미루지 않는다 (02 UX §5).
  *
  * ⚠ 비게임 출시 가이드: `window.location.replace` 로 브라우저 히스토리를 조작하면
  * 검수에서 반려된다. 화면 이동은 라우터로만 처리한다.
@@ -60,7 +61,14 @@ export function DeleteAccountDialog({
       {jobId != null ? (
         <>
           <h2 style={{ fontSize: 18, margin: '0 0 8px' }}>삭제 요청을 접수했어요</h2>
-          <p style={{ color: '#4e5968', fontSize: 14, lineHeight: 1.6, margin: '0 0 16px' }}>
+          <p
+            style={{
+              color: colors.textSecondary,
+              fontSize: 15,
+              lineHeight: 1.6,
+              margin: '0 0 16px',
+            }}
+          >
             학습 기록과 알림 설정은 순차적으로 지워져요.
             <br />
             백업에 남은 사본은 보관 주기가 끝나면 함께 사라져요.
@@ -70,9 +78,9 @@ export function DeleteAccountDialog({
               margin: '0 0 20px',
               padding: 12,
               borderRadius: 10,
-              background: '#f9fafb',
-              fontSize: 12,
-              color: '#4e5968',
+              background: colors.surfaceSubtle,
+              fontSize: 13,
+              color: colors.textSecondary,
               wordBreak: 'break-all',
             }}
           >
@@ -87,9 +95,9 @@ export function DeleteAccountDialog({
             style={{
               margin: '0 0 16px',
               paddingLeft: 18,
-              color: '#4e5968',
-              fontSize: 14,
-              lineHeight: 1.8,
+              color: colors.textSecondary,
+              fontSize: 15,
+              lineHeight: 1.75,
             }}
           >
             <li>학습 기록, 오답노트, 연속 학습일이 모두 사라져요.</li>
@@ -97,8 +105,8 @@ export function DeleteAccountDialog({
             <li>되돌릴 수 없어요.</li>
           </ul>
 
-          <label style={{ display: 'block', fontSize: 14, marginBottom: 16 }}>
-            계속하려면 <strong>{CONFIRM_PHRASE}</strong> 를 입력해주세요
+          <label style={{ display: 'block', fontSize: 15, marginBottom: 16 }}>
+            계속하려면 <strong>{CONFIRM_PHRASE}</strong>를 입력해주세요
             <input
               type="text"
               value={confirm}
@@ -110,7 +118,7 @@ export function DeleteAccountDialog({
                 marginTop: 6,
                 padding: '0 12px',
                 borderRadius: 8,
-                border: '1px solid #d1d6db',
+                border: `1px solid ${colors.borderStrong}`,
                 fontSize: 16,
                 boxSizing: 'border-box',
               }}
@@ -121,9 +129,10 @@ export function DeleteAccountDialog({
 
           <div style={{ display: 'flex', gap: 8 }}>
             <ActionButton variant="secondary" onClick={onClose}>
-              취소
+              닫기
             </ActionButton>
             <ActionButton
+              variant="danger"
               onClick={() => void submit()}
               disabled={confirm !== CONFIRM_PHRASE}
               pending={pending}

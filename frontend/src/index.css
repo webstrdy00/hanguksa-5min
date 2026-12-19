@@ -1,5 +1,7 @@
 :root {
-  font-family: sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  color: #191f28;
+  background-color: #ffffff;
 }
 
 * {
@@ -9,7 +11,21 @@
 body {
   margin: 0;
   min-width: 320px;
-  min-height: 100vh;
+  min-height: 100dvh;
+  color: #191f28;
+  background-color: #ffffff;
+  -webkit-text-size-adjust: 100%;
+  /* 한국어는 어절 단위로 줄을 바꾼다("서비/스예요" 방지). 긴 토큰은 칸을 넘치지 않게 자른다. */
+  word-break: keep-all;
+  /* anywhere 는 최소 폭을 글자 단위로 줄여 flex 안 글을 세로로 접는다. */
+  overflow-wrap: break-word;
+}
+
+#root {
+  width: 100%;
+  min-height: 100dvh;
+  box-sizing: border-box;
+  background-color: #ffffff;
 }
 
 @media (min-width: 481px) {
@@ -18,6 +34,12 @@ body {
     justify-content: center;
     align-items: flex-start;
     background-color: #f5f5f5 !important;
+  }
+
+  #root {
+    max-width: 480px;
+    margin: 0 auto;
+    background-color: #ffffff !important;
   }
 }
 
@@ -32,13 +54,4 @@ body {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
-}
-
-body {
-  margin: 0;
-  -webkit-text-size-adjust: 100%;
-  /* 한국어는 어절 단위로 줄을 바꾼다("서비/스예요" 방지). 긴 토큰은 칸을 넘치지 않게 자른다. */
-  word-break: keep-all;
-  /* anywhere 는 최소 폭을 글자 단위로 줄여 flex 안 글을 세로로 접는다. */
-  overflow-wrap: break-word;
 }

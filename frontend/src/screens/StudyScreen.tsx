@@ -17,6 +17,7 @@ import {
   Section,
   StatusTag,
 } from '../components/common.tsx';
+import { choiceNumber, colors } from '../theme.ts';
 
 /**
  * 문제 + 해설 (02 UX §3).
@@ -26,7 +27,7 @@ import {
  * 지키는 것:
  * - 정답은 서버가 판정한다. 클라이언트는 correctIndex 를 답하기 전까지 갖고 있지 않다.
  * - 답안 제출 중에는 선택지를 잠가 중복 제출을 막는다 (02 UX §5).
- * - 정답/오답을 색만으로 구분하지 않는다. 기호와 텍스트를 함께 쓴다 (공통 05 §3).
+ * - 정답/오답을 색만으로 구분하지 않는다. 아이콘과 텍스트를 함께 쓴다 (공통 05 §3).
  * - void 된 문항은 풀지 않고 넘어간다. 사용자 잘못이 아니다 (09 §2).
  *
  * 추가 연습(kind="practice")도 같은 화면을 쓴다. 세션 출처와 결과 경로만 다르다.
@@ -121,6 +122,10 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
   }, [cursor]);
 
   const remaining = items.filter((item) => !item.voided && !item.answered).length;
+  const showsBottomCta =
+    session.data != null &&
+    !(session.data.session.completedAt != null && remaining === 0) &&
+    current != null;
 
   const refreshSession = async (cancelRefetch = false): Promise<void> => {
     // 충돌 이전의 조회는 교체하고, 이후 새로고침·재시도는 재동기화 요청을 기다린다.
@@ -183,7 +188,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
   };
 
   return (
-    <Screen>
+    <Screen hasBottomCta={showsBottomCta}>
       <AsyncBoundary
         query={{ ...session, refetch: () => void refreshSession() }}
         loadingLabel={preparingLabel}
@@ -220,7 +225,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
           if (current == null) {
             return (
               <EmptyState
-                title="표시할 문제가 없어요"
+                title="홈에서 학습을 다시 시작할 수 있어요"
                 action={<ActionButton onClick={() => void navigate('/')}>홈으로</ActionButton>}
               />
             );
@@ -229,6 +234,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
           const answer = submitAnswer.data;
           const correctIndex = answer?.correctIndex ?? current.correctIndex;
           const explanation = answer?.explanation ?? current.explanation;
+          const memoryKeyword = answer?.memoryKeyword ?? current.memoryKeyword;
           const isCorrect = answer?.isCorrect ?? current.isCorrect;
           const chosen = current.answered ? (current.selectedIndex ?? selected) : selected;
 
@@ -240,10 +246,11 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
+                    gap: 8,
                     paddingTop: 20,
                   }}
                 >
-                  <span style={{ fontSize: 14, color: '#4e5968' }}>
+                  <span style={{ fontSize: 15, color: colors.textSecondary }}>
                     {isPractice && `추가 연습 ${data.session.practiceRound}회 · `}
                     {cursor + 1} / {items.length}
                   </span>
@@ -253,10 +260,12 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                     style={{
                       minHeight: MIN_TOUCH_SIZE,
                       padding: '0 12px',
-                      border: 'none',
-                      background: 'none',
-                      color: '#4e5968',
-                      fontSize: 13,
+                      borderRadius: 8,
+                      border: `1px solid ${colors.border}`,
+                      background: colors.surfaceMuted,
+                      color: colors.textSecondary,
+                      fontSize: 14,
+                      fontWeight: 600,
                       cursor: 'pointer',
                     }}
                   >
@@ -266,16 +275,18 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
 
                 <div
                   role="progressbar"
+                  aria-label="문제 진행"
                   aria-valuemin={0}
                   aria-valuemax={items.length}
                   aria-valuenow={cursor + 1}
-                  style={{ height: 4, background: '#e5e8eb', borderRadius: 2, marginTop: 4 }}
+                  aria-valuetext={`${items.length}문제 중 ${cursor + 1}번째`}
+                  style={{ height: 4, background: colors.border, borderRadius: 2, marginTop: 8 }}
                 >
                   <div
                     style={{
                       width: `${((cursor + 1) / items.length) * 100}%`,
                       height: '100%',
-                      background: '#3182f6',
+                      background: colors.primary,
                       borderRadius: 2,
                     }}
                   />
@@ -284,14 +295,21 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                 {current.voided ? (
                   <div style={{ marginTop: 24 }}>
                     <StatusTag tone="warning">확인 중인 문항</StatusTag>
-                    <p style={{ color: '#4e5968', fontSize: 15, marginTop: 12 }}>
+                    <p
+                      style={{
+                        color: colors.textSecondary,
+                        fontSize: 15,
+                        lineHeight: 1.6,
+                        marginTop: 12,
+                      }}
+                    >
                       이 문항에서 오류가 확인돼 오늘 채점에서 제외했어요. 학습 완료와 연속 학습일은
                       그대로 유지돼요.
                     </p>
                   </div>
                 ) : (
                   <>
-                    <div style={{ display: 'flex', gap: 6, marginTop: 20 }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 20 }}>
                       <StatusTag tone="neutral">{ERA_LABELS[current.era] ?? current.era}</StatusTag>
                       <StatusTag tone="neutral">
                         {TOPIC_LABELS[current.topic] ?? current.topic}
@@ -329,20 +347,25 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                               display: 'flex',
                               alignItems: 'flex-start',
                               gap: 10,
-                              padding: '14px 16px',
+                              padding: '12px 16px',
+                              boxSizing: 'border-box',
                               marginBottom: 8,
                               minHeight: MIN_TOUCH_SIZE,
                               borderRadius: 12,
                               border: `1px solid ${
                                 isAnswer
-                                  ? '#1b64da'
+                                  ? colors.primaryAccessible
                                   : isWrongPick
-                                    ? '#c23934'
+                                    ? colors.danger
                                     : isChosen
-                                      ? '#3182f6'
-                                      : '#e5e8eb'
+                                      ? colors.primary
+                                      : colors.border
                               }`,
-                              background: isAnswer ? '#f0f6ff' : isWrongPick ? '#fff5f5' : '#fff',
+                              background: isAnswer
+                                ? colors.surfaceAccent
+                                : isWrongPick
+                                  ? colors.surfaceDanger
+                                  : colors.white,
                               cursor: showExplanation ? 'default' : 'pointer',
                             }}
                           >
@@ -367,7 +390,19 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                                 gap: 6,
                               }}
                             >
-                              <span style={{ fontSize: 15, lineHeight: 1.5 }}>{choice}</span>
+                              <span style={{ fontSize: 15, lineHeight: 1.5 }}>
+                                <span
+                                  aria-hidden="true"
+                                  style={{
+                                    fontWeight: 600,
+                                    color: colors.textSecondary,
+                                    marginRight: 6,
+                                  }}
+                                >
+                                  {choiceNumber(index)}
+                                </span>
+                                {choice}
+                              </span>
                               {/* 색만으로 구분하지 않는다 */}
                               {isAnswer && <StatusTag tone="correct">정답</StatusTag>}
                               {isWrongPick && <StatusTag tone="wrong">내 선택</StatusTag>}
@@ -387,7 +422,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                       marginTop: 20,
                       padding: 16,
                       borderRadius: 12,
-                      background: '#f9fafb',
+                      background: colors.surfaceSubtle,
                       outline: 'none',
                       // 하단 고정 버튼에 해설 끝이 가리지 않게 여유를 둔다.
                       scrollMarginBottom: 96,
@@ -401,15 +436,22 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                         margin: '12px 0 0',
                         fontSize: 15,
                         lineHeight: 1.6,
-                        color: '#333d4b',
+                        color: colors.textStrong,
                         wordBreak: 'keep-all',
                       }}
                     >
                       {explanation}
                     </p>
-                    {answer?.memoryKeyword != null && (
-                      <p style={{ margin: '12px 0 0', fontSize: 14, color: '#4e5968' }}>
-                        기억 키워드 · {answer.memoryKeyword}
+                    {memoryKeyword != null && (
+                      <p
+                        style={{
+                          margin: '12px 0 0',
+                          fontSize: 15,
+                          lineHeight: 1.5,
+                          color: colors.textSecondary,
+                        }}
+                      >
+                        기억 키워드 · {memoryKeyword}
                       </p>
                     )}
                   </div>

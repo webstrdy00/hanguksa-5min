@@ -52,3 +52,25 @@ it('목표를 고른 적이 없으면 아직 목표가 없다고 보여준다', 
   expect(screen.queryByText(/급 목표/)).toBeNull();
   client.clear();
 }, 15_000);
+
+it('시험 당일에는 D-0 대신 오늘 시험으로 표시한다', async () => {
+  const client = renderWithGoal({
+    targetGrade: 2,
+    exam: {
+      id: 'exam-today',
+      type: 'advanced',
+      round: 82,
+      examDate: '2027-02-07',
+      status: 'scheduled',
+      dday: 0,
+      selectable: true,
+    },
+    needsReselection: false,
+  });
+
+  expect(
+    await screen.findByText('2027-02-07 · 오늘 시험', undefined, { timeout: 5_000 }),
+  ).toBeTruthy();
+  expect(screen.queryByText(/D-0/)).toBeNull();
+  client.clear();
+}, 15_000);

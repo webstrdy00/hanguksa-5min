@@ -13,12 +13,13 @@ import {
   Section,
   StatusTag,
 } from '../components/common.tsx';
+import { choiceNumber, colors } from '../theme.ts';
 import { parseWrongNotesFilter, type WrongNotesTab } from './wrong-notes-path.ts';
 
 /**
  * 오답노트 (02 UX §3, 03 §3).
  *
- * 미복습 / 복습완료 탭과 시대 필터를 제공한다.
+ * 미복습 / 복습완료 필터와 시대 필터를 제공한다.
  * 필터는 주소(?tab=&era=)에 둔다. 학습현황·결과 화면에서 특정 시대로 바로 열고, 뒤로가기에도 유지된다.
  * 사용자가 실제로 푼 revision 이 그대로 보인다. 문항이 수정돼도 그때 본 내용이다 (09 §2).
  */
@@ -87,37 +88,51 @@ export function WrongNotesScreen(): JSX.Element {
       <Section>
         <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0, paddingTop: 20 }}>오답노트</h1>
 
+        {/* 세그먼트 필터: 시대 칩과 시각 위계를 구분하고 aria-pressed 버튼 그룹으로 제공한다. */}
         <div
-          role="tablist"
+          role="group"
           aria-label="복습 상태"
-          style={{ display: 'flex', gap: 8, marginTop: 16 }}
+          style={{
+            display: 'flex',
+            gap: 4,
+            marginTop: 16,
+            padding: 4,
+            borderRadius: 12,
+            background: colors.surfaceMuted,
+          }}
         >
-          {TABS.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              role="tab"
-              aria-selected={tab === item.value}
-              onClick={() => setTab(item.value)}
-              style={{
-                minHeight: MIN_TOUCH_SIZE,
-                padding: '0 16px',
-                borderRadius: 999,
-                border: `1px solid ${tab === item.value ? '#3182f6' : '#e5e8eb'}`,
-                background: tab === item.value ? '#f0f6ff' : '#fff',
-                color: tab === item.value ? '#1b64da' : '#4e5968',
-                fontSize: 14,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
+          {TABS.map((item) => {
+            const active = tab === item.value;
+            return (
+              <button
+                key={item.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setTab(item.value)}
+                style={{
+                  flex: 1,
+                  minHeight: MIN_TOUCH_SIZE,
+                  padding: '0 12px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: active ? colors.white : 'transparent',
+                  color: active ? colors.primaryAccessible : colors.textSecondary,
+                  boxShadow: active ? '0 1px 2px rgba(0, 0, 0, 0.08)' : 'none',
+                  fontSize: 15,
+                  fontWeight: active ? 700 : 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
 
         <div
           ref={chipRow}
+          role="group"
+          aria-label="시대 필터"
           style={{ display: 'flex', gap: 6, marginTop: 12, overflowX: 'auto', paddingBottom: 4 }}
         >
           <FilterChip label="전체 시대" active={era == null} onClick={() => setEra(null)} />
@@ -182,7 +197,7 @@ export function WrongNotesScreen(): JSX.Element {
       >
         {(data) => (
           <Section>
-            <p style={{ color: '#4e5968', fontSize: 13, margin: '16px 0 8px' }}>
+            <p style={{ color: colors.textSecondary, fontSize: 13, margin: '16px 0 8px' }}>
               {data.total}개 문항
             </p>
             <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
@@ -231,10 +246,11 @@ function FilterChip({
         minHeight: MIN_TOUCH_SIZE,
         padding: '0 12px',
         borderRadius: 999,
-        border: `1px solid ${active ? '#3182f6' : '#e5e8eb'}`,
-        background: active ? '#f0f6ff' : '#fff',
-        color: active ? '#1b64da' : '#4e5968',
-        fontSize: 13,
+        border: `1px solid ${active ? colors.primary : colors.border}`,
+        background: active ? colors.surfaceAccent : colors.white,
+        color: active ? colors.primaryAccessible : colors.textSecondary,
+        fontSize: 14,
+        fontWeight: active ? 600 : 400,
         cursor: 'pointer',
       }}
     >
@@ -253,7 +269,7 @@ function WrongNoteCard({ item }: { item: WrongNoteItem }): JSX.Element {
         padding: 16,
         marginBottom: 10,
         borderRadius: 14,
-        border: '1px solid #e5e8eb',
+        border: `1px solid ${colors.border}`,
       }}
     >
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
@@ -278,10 +294,10 @@ function WrongNoteCard({ item }: { item: WrongNoteItem }): JSX.Element {
           minHeight: MIN_TOUCH_SIZE,
           width: '100%',
           borderRadius: 10,
-          border: '1px solid #e5e8eb',
-          background: '#fff',
-          color: '#4e5968',
-          fontSize: 14,
+          border: `1px solid ${colors.border}`,
+          background: colors.white,
+          color: colors.textSecondary,
+          fontSize: 15,
           fontWeight: 600,
           cursor: 'pointer',
         }}
@@ -291,59 +307,85 @@ function WrongNoteCard({ item }: { item: WrongNoteItem }): JSX.Element {
 
       {open && (
         <div style={{ marginTop: 12 }}>
-          <ol style={{ margin: '0 0 12px', paddingLeft: 20 }}>
+          <ol style={{ listStyle: 'none', margin: '0 0 12px', padding: 0 }}>
             {item.choices.map((choice, index) => (
               <li
                 key={`${item.canonicalQuestionId}-${index}`}
                 style={{
-                  fontSize: 14,
-                  lineHeight: 1.6,
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                  fontSize: 15,
+                  lineHeight: 1.55,
                   padding: '10px 12px',
                   marginBottom: 8,
                   borderRadius: 10,
                   border: `1px solid ${
                     index === item.correctIndex
-                      ? '#1b64da'
+                      ? colors.primaryAccessible
                       : index === item.selectedIndex
-                        ? '#c23934'
-                        : '#e5e8eb'
+                        ? colors.danger
+                        : colors.border
                   }`,
                   background:
                     index === item.correctIndex
-                      ? '#f0f6ff'
+                      ? colors.surfaceAccent
                       : index === item.selectedIndex
-                        ? '#fff5f5'
-                        : '#fff',
+                        ? colors.surfaceDanger
+                        : colors.white,
                   color:
                     index === item.correctIndex
-                      ? '#1b64da'
+                      ? colors.primaryAccessible
                       : index === item.selectedIndex
-                        ? '#c23934'
-                        : '#4e5968',
+                        ? colors.danger
+                        : colors.textSecondary,
                   fontWeight:
                     index === item.correctIndex || index === item.selectedIndex ? 700 : 400,
-                  overflowWrap: 'anywhere',
+                  overflowWrap: 'break-word',
                 }}
               >
-                {choice}
-                {index === item.correctIndex && ' (정답)'}
-                {index === item.selectedIndex && index !== item.correctIndex && ' (내 선택)'}
+                <span aria-hidden="true" style={{ fontWeight: 600, flexShrink: 0 }}>
+                  {choiceNumber(index)}
+                </span>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  {choice}
+                  {index === item.correctIndex && ' (정답)'}
+                  {index === item.selectedIndex && index !== item.correctIndex && ' (내 선택)'}
+                </span>
               </li>
             ))}
           </ol>
-          <p
+          <div
             style={{
-              margin: 0,
               padding: 12,
               borderRadius: 10,
-              background: '#f9fafb',
-              fontSize: 14,
-              lineHeight: 1.6,
-              wordBreak: 'keep-all',
+              background: colors.surfaceSubtle,
             }}
           >
-            {item.explanation}
-          </p>
+            <p
+              style={{
+                margin: 0,
+                fontSize: 15,
+                lineHeight: 1.6,
+                color: colors.textStrong,
+                wordBreak: 'keep-all',
+              }}
+            >
+              {item.explanation}
+            </p>
+            {item.memoryKeyword != null && (
+              <p
+                style={{
+                  margin: '10px 0 0',
+                  fontSize: 15,
+                  lineHeight: 1.5,
+                  color: colors.textSecondary,
+                }}
+              >
+                기억 키워드 · {item.memoryKeyword}
+              </p>
+            )}
+          </div>
 
           {markReviewed.isError && <ErrorState error={markReviewed.error} />}
 

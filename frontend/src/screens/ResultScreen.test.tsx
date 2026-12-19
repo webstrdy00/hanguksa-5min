@@ -134,11 +134,22 @@ it('이미 완료한 결과에 재진입해도 완료를 다시 요청하지 않
   const calls: string[] = [];
   vi.stubGlobal('fetch', (input: string) => {
     calls.push(String(input));
+    if (String(input).includes('/v1/progress')) {
+      return Promise.resolve(
+        Response.json({
+          eras: [],
+          summary: { totalSeen: 5, totalCorrect: 4, accuracyPercent: 80, weakEras: [] },
+          streak: { days: 3, lastStreakDate: '2026-09-06' },
+          recentDays: [],
+        }),
+      );
+    }
     return Promise.resolve(Response.json(makeSession(true)));
   });
   renderScreen();
   await screen.findByText('오늘의 결과');
   expect(screen.getByText('4')).toBeTruthy();
+  expect(await screen.findByText('연속 학습 3일째')).toBeTruthy();
   expect(calls.filter((url) => url.includes('/complete'))).toHaveLength(0);
   await waitFor(() =>
     expect(analytics.log).toHaveBeenCalledExactlyOnceWith({
