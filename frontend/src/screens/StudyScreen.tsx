@@ -10,6 +10,7 @@ import {
   ActionButton,
   AsyncBoundary,
   BottomCta,
+  ChoiceNote,
   EmptyState,
   ErrorState,
   MIN_TOUCH_SIZE,
@@ -235,6 +236,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
           const correctIndex = answer?.correctIndex ?? current.correctIndex;
           const explanation = answer?.explanation ?? current.explanation;
           const memoryKeyword = answer?.memoryKeyword ?? current.memoryKeyword;
+          const choiceNote = answer?.choiceNote ?? current.choiceNote;
           const isCorrect = answer?.isCorrect ?? current.isCorrect;
           const chosen = current.answered ? (current.selectedIndex ?? selected) : selected;
 
@@ -442,6 +444,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                     >
                       {explanation}
                     </p>
+                    {isCorrect === false && choiceNote != null && <ChoiceNote note={choiceNote} />}
                     {memoryKeyword != null && (
                       <p
                         style={{

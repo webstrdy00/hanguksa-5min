@@ -6,6 +6,7 @@ import { ERA_LABELS, type WrongNoteItem } from '../api/types.ts';
 import {
   ActionButton,
   AsyncBoundary,
+  ChoiceNote,
   EmptyState,
   ErrorState,
   MIN_TOUCH_SIZE,
@@ -373,6 +374,7 @@ function WrongNoteCard({ item }: { item: WrongNoteItem }): JSX.Element {
             >
               {item.explanation}
             </p>
+            {item.choiceNote != null && <ChoiceNote note={item.choiceNote} />}
             {item.memoryKeyword != null && (
               <p
                 style={{

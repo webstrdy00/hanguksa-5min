@@ -199,6 +199,39 @@ export function AsyncBoundary<T>({
  * 국사편찬위원회 공식 서비스가 아니라는 고지 (09 §4, 하드게이트 P0).
  * 첫 화면과 설정에 반드시 노출한다.
  */
+/**
+ * 고른 오답 보기가 왜 틀렸는지 (01 PRD). 풀이 화면과 오답노트가 같은 모양을 쓴다.
+ * 해설은 서버가 보기 번호로 찾아 준 것만 보여 준다.
+ */
+export function ChoiceNote({ note }: { note: string }): JSX.Element {
+  return (
+    <div
+      style={{
+        marginTop: 12,
+        padding: '12px 14px',
+        borderRadius: 10,
+        border: `1px solid ${colors.borderDanger}`,
+        background: colors.surfaceDanger,
+      }}
+    >
+      <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: colors.danger }}>
+        내가 고른 보기
+      </p>
+      <p
+        style={{
+          margin: '6px 0 0',
+          fontSize: 15,
+          lineHeight: 1.6,
+          color: colors.textStrong,
+          wordBreak: 'keep-all',
+        }}
+      >
+        {note}
+      </p>
+    </div>
+  );
+}
+
 export function UnofficialNotice({ compact = false }: { compact?: boolean }): JSX.Element {
   return (
     <p

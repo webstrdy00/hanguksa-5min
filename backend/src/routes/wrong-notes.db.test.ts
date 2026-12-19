@@ -6,6 +6,8 @@ import {
   createQuestionPool,
   createTestClient,
   insertAdmin,
+  insertQuestion,
+  insertRevision,
   truncateAll,
 } from '../db/test-helpers.ts';
 import type { AppInstance } from '../http/types.ts';
@@ -287,10 +289,39 @@ describe('GET /v1/wrong-notes', () => {
 
     const body = (
       await app.inject({ method: 'GET', url: '/v1/wrong-notes', headers: auth() })
-    ).json<{ items: { correctIndex: number; explanation: string }[] }>();
+    ).json<{
+      items: { correctIndex: number; explanation: string; choiceNote: string | null }[];
+    }>();
 
     expect(body.items[0]?.correctIndex).toBe(0);
     expect(body.items[0]?.explanation).toContain('해설');
+    // 보기별 해설이 없는 문항은 빈 값이다.
+    expect(body.items[0]?.choiceNote).toBeNull();
+  });
+
+  it('마지막으로 고른 오답 보기의 해설을 번호로 찾아 준다', async () => {
+    // 해설이 있는 문항만 남긴다. 배열 순서는 보기 번호와 일부러 다르다.
+    await truncateAll(sql);
+    reviewerId = await insertAdmin(sql, 'reviewer@example.test');
+    for (let index = 0; index < 8; index += 1) {
+      const questionId = await insertQuestion(sql);
+      await insertRevision(sql, {
+        questionId,
+        reviewerId,
+        wrongAnswerNotes: ['③ 셋째 보기 해설', '② 둘째 보기 해설'],
+      });
+    }
+    await refreshToken();
+    await playSession(true);
+
+    const body = (
+      await app.inject({ method: 'GET', url: '/v1/wrong-notes', headers: auth() })
+    ).json<{ items: { selectedIndex: number; choiceNote: string | null }[] }>();
+
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0]?.selectedIndex).toBe(1);
+    expect(body.items[0]?.choiceNote).toBe('② 둘째 보기 해설');
+    expect(body.items[0]).not.toHaveProperty('wrongAnswerNotes');
   });
 
   it('시대로 거를 수 있다', async () => {

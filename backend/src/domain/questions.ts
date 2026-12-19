@@ -92,6 +92,25 @@ export function choiceLabelIndex(note: string): number {
 }
 
 /**
+ * 사용자가 고른 오답 보기의 해설 (01 PRD: 오답 선택지가 왜 틀렸는지 짧게 제공).
+ *
+ * 배열 순서가 아니라 보기 번호(①~⑤)로만 찾는다. 정답을 골랐거나 그 보기의 해설이 없으면 null 이다.
+ * 저장된 값은 jsonb 라 형태를 믿지 않는다.
+ */
+export function selectedChoiceNote(
+  notes: unknown,
+  selectedIndex: number,
+  correctIndex: number,
+): string | null {
+  if (selectedIndex === correctIndex || !Array.isArray(notes)) return null;
+  const note: unknown = notes.find(
+    (candidate: unknown) =>
+      typeof candidate === 'string' && choiceLabelIndex(candidate) === selectedIndex,
+  );
+  return typeof note === 'string' ? note : null;
+}
+
+/**
  * 보기별 오답 해설이 어느 보기를 설명하는지 번호로 확인한다.
  *
  * 해설은 보기 번호로만 보기와 이어진다. 번호가 없거나 겹치거나 정답 번호이면

@@ -343,7 +343,7 @@ describe('홈', () => {
     renderAt('/');
 
     await screen.findByRole('heading', { name: '오늘 시험이에요' });
-    expect(screen.getByText(/시험 잘 보고 오세요/)).toBeTruthy();
+    expect(screen.getByText('오늘 시험 잘 보고 오세요.')).toBeTruthy();
     expect(screen.getByRole('link', { name: '다음 회차 고르기' })).toBeTruthy();
     expect(screen.queryByText(/D-0/)).toBeNull();
   });

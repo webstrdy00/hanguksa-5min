@@ -29,6 +29,7 @@ it.each([0, 4])(
       choices: ['보기 가', '보기 나', '보기 다', '보기 라', '보기 마'],
       correctIndex: 2,
       selectedIndex,
+      choiceNote: selectedIndex === 0 ? '① 보기 가 해설' : null,
       explanation: 'MOCK 해설',
       memoryKeyword: '광종 과거제',
       wrongCount: 1,
@@ -63,6 +64,13 @@ it.each([0, 4])(
     expect(other.style.fontWeight).toBe('400');
     expect(correct.textContent).toContain('③');
     expect(screen.getByText('기억 키워드 · 광종 과거제')).toBeTruthy();
+    // 고른 보기의 해설이 있을 때만 "내가 고른 보기" 칸을 보여 준다.
+    if (selectedIndex === 0) {
+      expect(screen.getByText('내가 고른 보기')).toBeTruthy();
+      expect(screen.getByText('① 보기 가 해설')).toBeTruthy();
+    } else {
+      expect(screen.queryByText('내가 고른 보기')).toBeNull();
+    }
     expect(screen.queryAllByText(/\(내 선택\)/)).toHaveLength(1);
     // 접고 다시 열어도 과거 선택과 정답 표시를 유지한다.
     await userEvent.click(screen.getByRole('button', { name: '해설 접기' }));
@@ -172,6 +180,7 @@ it('50개를 넘는 오답은 더 보기로 다음 페이지를 이어 붙인다
     choices: ['보기 가', '보기 나', '보기 다', '보기 라', '보기 마'],
     correctIndex: 2,
     selectedIndex: 0,
+    choiceNote: null,
     explanation: 'MOCK 해설',
     memoryKeyword: null,
     wrongCount: 1,

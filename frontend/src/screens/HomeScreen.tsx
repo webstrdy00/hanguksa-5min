@@ -149,7 +149,7 @@ export function HomeScreen(): JSX.Element {
                           margin: '6px 0 0',
                         }}
                       >
-                        지금까지 꾸준히 준비했어요. 시험 잘 보고 오세요.
+                        오늘 시험 잘 보고 오세요.
                       </p>
                       {goal.targetGrade != null && (
                         <p style={{ color: colors.textSecondary, fontSize: 15, margin: '6px 0 0' }}>

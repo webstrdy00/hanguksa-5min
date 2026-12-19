@@ -29,6 +29,7 @@ import {
   type SchedulerInput,
   type SelectedSlot,
 } from '../domain/session-scheduler.ts';
+import { selectedChoiceNote } from '../domain/questions.ts';
 import { nextReviewState } from '../domain/review-schedule.ts';
 import { nextStreak } from '../domain/streak.ts';
 
@@ -56,6 +57,9 @@ export interface SessionItemView {
   /** 답한 문항에만 채워진다. 풀기 전에는 정답을 내려보내지 않는다. */
   correctIndex?: number;
   explanation?: string;
+  memoryKeyword?: string | null;
+  /** 고른 오답 보기의 해설. 재진입해도 답한 직후와 같은 해설을 보여 준다. */
+  choiceNote?: string | null;
 }
 
 export interface SessionView {
@@ -103,6 +107,8 @@ async function loadSessionView(sessionId: string): Promise<SessionView> {
       choices: questionRevisions.choices,
       correctIndex: questionRevisions.correctIndex,
       explanation: questionRevisions.explanation,
+      memoryKeyword: questionRevisions.memoryKeyword,
+      wrongAnswerNotes: questionRevisions.wrongAnswerNotes,
       status: questionRevisions.status,
       selectedIndex: answers.selectedIndex,
       isCorrect: answers.isCorrect,
@@ -153,6 +159,12 @@ async function loadSessionView(sessionId: string): Promise<SessionView> {
         item.isCorrect = row.isCorrect;
         item.correctIndex = row.correctIndex;
         item.explanation = row.explanation;
+        item.memoryKeyword = row.memoryKeyword;
+        item.choiceNote = selectedChoiceNote(
+          row.wrongAnswerNotes,
+          row.selectedIndex,
+          row.correctIndex,
+        );
       }
 
       return item;
@@ -567,7 +579,8 @@ export interface AnswerResult {
   isCorrect: boolean;
   correctIndex: number;
   explanation: string;
-  wrongAnswerNotes: unknown;
+  /** 고른 오답 보기의 해설. 정답이거나 해설이 없으면 null */
+  choiceNote: string | null;
   memoryKeyword: string | null;
   answeredCount: number;
   validCount: number;
@@ -703,7 +716,7 @@ export async function submitAnswer(
     isCorrect,
     correctIndex: item.correctIndex,
     explanation: item.explanation,
-    wrongAnswerNotes: item.wrongAnswerNotes,
+    choiceNote: selectedChoiceNote(item.wrongAnswerNotes, selectedIndex, item.correctIndex),
     memoryKeyword: item.memoryKeyword,
     answeredCount: progress.answeredValid,
     validCount: progress.valid,

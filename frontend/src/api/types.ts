@@ -62,6 +62,8 @@ export interface SessionItem {
   correctIndex?: number;
   explanation?: string;
   memoryKeyword?: string | null;
+  /** 고른 오답 보기의 해설. 정답이거나 해설이 없으면 null */
+  choiceNote?: string | null;
 }
 
 export interface SessionResponse {
@@ -110,7 +112,8 @@ export interface AnswerResponse {
   isCorrect: boolean;
   correctIndex: number;
   explanation: string;
-  wrongAnswerNotes: string[] | null;
+  /** 고른 오답 보기의 해설(서버가 보기 번호로 찾음). 정답이거나 해설이 없으면 null */
+  choiceNote: string | null;
   memoryKeyword: string | null;
   answeredCount: number;
   validCount: number;
@@ -142,6 +145,8 @@ export interface WrongNoteItem {
   explanation: string;
   memoryKeyword: string | null;
   selectedIndex: number;
+  /** 마지막으로 고른 오답 보기의 해설. 그 보기의 해설이 없으면 null */
+  choiceNote: string | null;
   wrongCount: number;
   intervalStep: number;
   reviewDueAt: string | null;

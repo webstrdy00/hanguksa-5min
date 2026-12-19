@@ -64,7 +64,7 @@ const answerResponse: AnswerResponse = {
   isCorrect: false,
   correctIndex: 0,
   explanation: '정답 근거 해설입니다',
-  wrongAnswerNotes: null,
+  choiceNote: '② 둘째 보기는 다른 시대 제도예요',
   memoryKeyword: '고려 제도',
   answeredCount: 1,
   validCount: 5,
@@ -138,6 +138,8 @@ function authoritativeSession(status: 409 | 422): SessionResponse {
               correctIndex: 0,
               isCorrect: false,
               explanation: '서버에 저장된 해설입니다',
+              choiceNote: '④ 서버에 저장된 넷째 보기 해설',
+              memoryKeyword: '서버 키워드',
             }
           : { voided: true },
       ),
@@ -453,6 +455,11 @@ describe('StudyScreen', () => {
       await userEvent.click(screen.getAllByRole('radio')[2]!);
       await userEvent.click(screen.getByRole('button', { name: '답 제출하기' }));
       await screen.findByText(status === 409 ? '서버에 저장된 해설입니다' : '확인 중인 문항');
+      if (status === 409) {
+        // 제출하려던 ③이 아니라 서버에 저장된 ④의 해설과 키워드를 보여 준다.
+        expect(screen.getByText('④ 서버에 저장된 넷째 보기 해설')).toBeTruthy();
+        expect(screen.getByText('기억 키워드 · 서버 키워드')).toBeTruthy();
+      }
       await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
       expect(sessionRequests).toBe(2);
       expect(answerRequests).toBe(1);
@@ -712,6 +719,26 @@ describe('StudyScreen', () => {
     expect(screen.getByText('틀렸어요')).toBeTruthy();
     expect(screen.getByText('정답')).toBeTruthy();
     expect(screen.getByText('내 선택')).toBeTruthy();
+    // 고른 오답 보기가 왜 틀렸는지 함께 보여 준다 (01 PRD).
+    expect(screen.getByText('내가 고른 보기')).toBeTruthy();
+    expect(screen.getByText('② 둘째 보기는 다른 시대 제도예요')).toBeTruthy();
+    expect(screen.getByText('기억 키워드 · 고려 제도')).toBeTruthy();
+  });
+
+  it('정답이거나 고른 보기의 해설이 없으면 보기 해설 칸을 만들지 않는다', async () => {
+    mockFetch((url) =>
+      url.includes('/answer')
+        ? { ...answerResponse, isCorrect: true, correctIndex: 1, choiceNote: null }
+        : session,
+    );
+    renderScreen();
+
+    await screen.findByText('문항 0 입니다');
+    await userEvent.click(screen.getAllByRole('radio')[1]!);
+    await userEvent.click(screen.getByRole('button', { name: '답 제출하기' }));
+
+    await screen.findByText('맞았어요');
+    expect(screen.queryByText('내가 고른 보기')).toBeNull();
   });
 
   it('제출 후에는 선택지를 바꿀 수 없다', async () => {
