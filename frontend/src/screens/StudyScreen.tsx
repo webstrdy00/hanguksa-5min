@@ -243,7 +243,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                     paddingTop: 20,
                   }}
                 >
-                  <span style={{ fontSize: 14, color: '#6b7684' }}>
+                  <span style={{ fontSize: 14, color: '#4e5968' }}>
                     {isPractice && `추가 연습 ${data.session.practiceRound}회 · `}
                     {cursor + 1} / {items.length}
                   </span>
@@ -255,7 +255,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                       padding: '0 12px',
                       border: 'none',
                       background: 'none',
-                      color: '#6b7684',
+                      color: '#4e5968',
                       fontSize: 13,
                       cursor: 'pointer',
                     }}

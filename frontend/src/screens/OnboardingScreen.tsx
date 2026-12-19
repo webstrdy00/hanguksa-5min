@@ -87,7 +87,7 @@ export function OnboardingScreen(): JSX.Element {
             '목표를 바꿀 수 있어요'
           )}
         </h1>
-        <p style={{ color: '#6b7684', fontSize: 15, margin: '0 0 8px' }}>
+        <p style={{ color: '#4e5968', fontSize: 15, margin: '0 0 8px' }}>
           {hasGoal
             ? '지금까지의 학습 기록은 그대로 남아요.'
             : '목표를 고르면 매일 5문제를 준비해 드려요.'}

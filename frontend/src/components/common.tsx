@@ -36,7 +36,7 @@ export function Section({ children }: PropsWithChildren): JSX.Element {
 
 export function LoadingState({ label }: { label: string }): JSX.Element {
   return (
-    <div role="status" aria-live="polite" style={{ padding: 24, color: '#6b7684' }}>
+    <div role="status" aria-live="polite" style={{ padding: 24, color: '#4e5968' }}>
       {label}
     </div>
   );
@@ -52,7 +52,7 @@ export function EmptyState({
   action?: ReactNode;
 }): JSX.Element {
   return (
-    <div style={{ padding: '32px 20px', textAlign: 'center', color: '#6b7684' }}>
+    <div style={{ padding: '32px 20px', textAlign: 'center', color: '#4e5968' }}>
       <p style={{ fontSize: 16, fontWeight: 600, color: '#333d4b', margin: '0 0 8px' }}>{title}</p>
       {description != null && <p style={{ fontSize: 14, margin: '0 0 16px' }}>{description}</p>}
       {action}
@@ -165,7 +165,7 @@ export function UnofficialNotice({ compact = false }: { compact?: boolean }): JS
         padding: compact ? 0 : '12px 14px',
         borderRadius: 8,
         background: compact ? 'transparent' : '#f2f4f6',
-        color: compact ? '#6b7684' : '#4e5968',
+        color: '#4e5968',
         fontSize: 13,
         lineHeight: 1.5,
       }}

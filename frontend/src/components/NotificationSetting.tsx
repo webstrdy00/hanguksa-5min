@@ -75,7 +75,7 @@ export function NotificationSetting(): JSX.Element {
 
   if (loading) {
     return (
-      <p style={{ margin: 0, color: '#6b7684', fontSize: 14 }} role="status">
+      <p style={{ margin: 0, color: '#4e5968', fontSize: 14 }} role="status">
         알림 설정을 불러오고 있어요
       </p>
     );

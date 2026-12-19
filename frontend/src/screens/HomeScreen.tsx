@@ -82,7 +82,7 @@ export function HomeScreen(): JSX.Element {
                       <h1 style={{ fontSize: 22, fontWeight: 700, margin: '12px 0 4px' }}>
                         다음 시험을 선택해요
                       </h1>
-                      <p style={{ color: '#6b7684', fontSize: 14, margin: 0 }}>
+                      <p style={{ color: '#4e5968', fontSize: 14, margin: 0 }}>
                         {hasSelectable
                           ? '시험이 끝났거나 일정이 바뀌었어요.'
                           : '시험이 끝났거나 일정이 바뀌었어요. 다음 공식 일정은 아직 올라오지 않았어요.'}
@@ -119,14 +119,14 @@ export function HomeScreen(): JSX.Element {
                     </>
                   ) : (
                     <>
-                      <p style={{ color: '#6b7684', fontSize: 14, margin: '0 0 4px' }}>
+                      <p style={{ color: '#4e5968', fontSize: 14, margin: '0 0 4px' }}>
                         제{goal.exam.round}회 심화 · {goal.exam.examDate}
                       </p>
                       <h1 style={{ fontSize: 32, fontWeight: 800, margin: 0, lineHeight: 1.2 }}>
                         D-{goal.exam.dday}
                       </h1>
                       {goal.targetGrade != null && (
-                        <p style={{ color: '#6b7684', fontSize: 14, margin: '6px 0 0' }}>
+                        <p style={{ color: '#4e5968', fontSize: 14, margin: '6px 0 0' }}>
                           목표 심화 {goal.targetGrade}급
                         </p>
                       )}

@@ -214,14 +214,14 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
                 <div style={{ paddingTop: 40, textAlign: 'center' }}>
                   {/* 스크린리더가 화면 제목으로 찾을 수 있게 제목 요소로 둔다. */}
                   <h1
-                    style={{ color: '#6b7684', fontSize: 15, fontWeight: 400, margin: '0 0 8px' }}
+                    style={{ color: '#4e5968', fontSize: 15, fontWeight: 400, margin: '0 0 8px' }}
                   >
                     {isPractice ? `추가 연습 ${data.session.practiceRound}회 결과` : '오늘의 결과'}
                   </h1>
                   {validCount > 0 ? (
                     <p style={{ fontSize: 40, fontWeight: 800, margin: 0, lineHeight: 1.1 }}>
                       {score}
-                      <span style={{ fontSize: 22, color: '#6b7684' }}> / {validCount}</span>
+                      <span style={{ fontSize: 22, color: '#4e5968' }}> / {validCount}</span>
                     </p>
                   ) : (
                     // 모두 제외된 경우 0/0 같은 점수를 보여 주지 않는다.
@@ -230,7 +230,7 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
                       <p style={{ margin: '12px 0 0' }}>
                         {isPractice ? '추가 연습을 마쳤어요.' : '오늘 학습을 마쳤어요.'}
                       </p>
-                      <p style={{ marginTop: 12, color: '#6b7684', fontSize: 15 }}>
+                      <p style={{ marginTop: 12, color: '#4e5968', fontSize: 15 }}>
                         모든 문항이 제외되어 채점 대상 문항이 없어요.
                       </p>
                     </>

@@ -59,7 +59,7 @@ export function SettingsScreen(): JSX.Element {
                   </p>
                 </>
               ) : data.goal.exam == null ? (
-                <p style={{ margin: 0, fontSize: 15, color: '#6b7684' }}>
+                <p style={{ margin: 0, fontSize: 15, color: '#4e5968' }}>
                   아직 목표를 고르지 않았어요.
                 </p>
               ) : (
@@ -68,7 +68,7 @@ export function SettingsScreen(): JSX.Element {
                     제{data.goal.exam.round}회 심화
                     {data.goal.targetGrade != null && ` · ${data.goal.targetGrade}급 목표`}
                   </p>
-                  <p style={{ margin: '4px 0 0', fontSize: 14, color: '#6b7684' }}>
+                  <p style={{ margin: '4px 0 0', fontSize: 14, color: '#4e5968' }}>
                     {data.goal.exam.examDate} · D-{data.goal.exam.dday}
                   </p>
                   {data.goal.needsReselection && (
@@ -107,7 +107,7 @@ export function SettingsScreen(): JSX.Element {
                 }}
               >
                 {notice.message}
-                <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: '#6b7684' }}>
+                <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: '#4e5968' }}>
                   {notice.publishedAt.slice(0, 10)}
                 </span>
               </li>
@@ -126,7 +126,7 @@ export function SettingsScreen(): JSX.Element {
         <p
           style={{
             margin: '0 0 12px',
-            color: '#6b7684',
+            color: '#4e5968',
             fontSize: 14,
             lineHeight: 1.6,
           }}

@@ -99,7 +99,7 @@ export function ProgressScreen(): JSX.Element {
                       {/* 모두 제외된 날은 0점이 아니라 채점 대상이 없다. 완료 표시만 남긴다. */}
                       {day.completed ? (day.validCount > 0 ? (day.score ?? 0) : '✓') : ''}
                     </div>
-                    <span aria-hidden="true" style={{ fontSize: 12, color: '#6b7684' }}>
+                    <span aria-hidden="true" style={{ fontSize: 12, color: '#4e5968' }}>
                       {day.studyDate.slice(8)}일
                     </span>
                     <span className="sr-only">
@@ -157,7 +157,7 @@ function EraRow({ era }: { era: EraProgress }): JSX.Element {
       <span style={{ fontSize: 15, fontWeight: 600 }}>{label}</span>
 
       <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ fontSize: 13, color: '#6b7684' }}>{era.seenCount}문항</span>
+        <span style={{ fontSize: 13, color: '#4e5968' }}>{era.seenCount}문항</span>
         {insufficient ? (
           // 07 §3: 표본이 적으면 퍼센트를 만들어 보여주지 않는다.
           <StatusTag tone="neutral">데이터 부족</StatusTag>

@@ -37,7 +37,7 @@ export function ReportDialog({
       {done ? (
         <>
           <h2 style={{ fontSize: 18, margin: '0 0 8px' }}>제보를 받았어요</h2>
-          <p style={{ color: '#6b7684', fontSize: 14, margin: '0 0 20px' }}>
+          <p style={{ color: '#4e5968', fontSize: 14, margin: '0 0 20px' }}>
             검토 후 반영할게요. 이미 푼 기록과 연속 학습일은 그대로 유지돼요.
           </p>
           <ActionButton onClick={onClose}>닫기</ActionButton>
@@ -45,7 +45,7 @@ export function ReportDialog({
       ) : (
         <>
           <h2 style={{ fontSize: 18, margin: '0 0 4px' }}>어떤 문제가 있나요?</h2>
-          <p style={{ color: '#6b7684', fontSize: 13, margin: '0 0 16px' }}>
+          <p style={{ color: '#4e5968', fontSize: 13, margin: '0 0 16px' }}>
             고른 답은 전송되지 않아요.
           </p>
 

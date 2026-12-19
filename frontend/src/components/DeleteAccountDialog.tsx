@@ -72,7 +72,7 @@ export function DeleteAccountDialog({
               borderRadius: 10,
               background: '#f9fafb',
               fontSize: 12,
-              color: '#6b7684',
+              color: '#4e5968',
               wordBreak: 'break-all',
             }}
           >

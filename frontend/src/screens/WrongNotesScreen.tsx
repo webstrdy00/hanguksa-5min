@@ -182,7 +182,7 @@ export function WrongNotesScreen(): JSX.Element {
       >
         {(data) => (
           <Section>
-            <p style={{ color: '#6b7684', fontSize: 13, margin: '16px 0 8px' }}>
+            <p style={{ color: '#4e5968', fontSize: 13, margin: '16px 0 8px' }}>
               {data.total}개 문항
             </p>
             <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
@@ -233,7 +233,7 @@ function FilterChip({
         borderRadius: 999,
         border: `1px solid ${active ? '#3182f6' : '#e5e8eb'}`,
         background: active ? '#f0f6ff' : '#fff',
-        color: active ? '#1b64da' : '#6b7684',
+        color: active ? '#1b64da' : '#4e5968',
         fontSize: 13,
         cursor: 'pointer',
       }}
