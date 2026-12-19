@@ -80,6 +80,8 @@ interface RevisionOptions {
   topic?: string;
   choiceCount?: number;
   sourceRefs?: SourceRef[];
+  wrongAnswerNotes?: string[] | null;
+  memoryKeyword?: string | null;
 }
 
 /** 기본값은 "발행 가능한 정상 문항"이다. 각 테스트는 필요한 값만 바꾼다. */
@@ -93,6 +95,8 @@ export async function insertRevision(sql: postgres.Sql, options: RevisionOptions
     topic = 'politics',
     choiceCount = 5,
     sourceRefs = [{ title: '국사편찬위원회', url: 'https://www.history.go.kr/' }],
+    wrongAnswerNotes = null,
+    memoryKeyword = null,
   } = options;
 
   const choices = Array.from({ length: choiceCount }, (_, index) => `선택지 ${index + 1}`);
@@ -100,11 +104,12 @@ export async function insertRevision(sql: postgres.Sql, options: RevisionOptions
   const rows = await sql<{ id: string }[]>`
     insert into question_revisions (
       question_id, revision, status, era, topic, ability, difficulty,
-      prompt, choices, correct_index, explanation,
+      prompt, choices, correct_index, explanation, wrong_answer_notes, memory_keyword,
       source_refs, source_accessed_at, rights_type, reviewer_id, reviewed_at
     ) values (
       ${questionId}, ${revision}, ${status}, ${era}, ${topic}, 'fact', 2,
       '다음 설명에 해당하는 제도는?', ${sql.json(choices)}, 0, '정답 근거 해설',
+      ${wrongAnswerNotes == null ? null : sql.json(wrongAnswerNotes)}, ${memoryKeyword},
       ${sql.json(sourceRefs)}, '2026-08-14', 'self_created', ${reviewerId}, now()
     )
     returning id

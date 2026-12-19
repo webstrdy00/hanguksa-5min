@@ -6,6 +6,7 @@ import { assertStudyDate, daysUntilExam, toStudyDate, type StudyDate } from '../
  * - D-day 는 서버 KST 기준으로만 계산한다. 클라이언트 시계를 쓰지 않는다.
  * - 앱 번들에 날짜를 하드코딩하지 않는다. 전부 exam_schedules 데이터에서 나온다.
  * - 목표 회차가 지났거나 상태가 changed/cancelled 면 다음 목표를 다시 고르게 한다.
+ * - 목표 회차는 나중에 고를 수 있다. 급수만 있으면 회차 미정으로 학습을 이어 간다 (§9 #20).
  */
 
 export type ExamStatusValue = 'scheduled' | 'changed' | 'cancelled' | 'completed';
@@ -63,7 +64,10 @@ export function listUpcomingExams(exams: ExamScheduleView[], now: Date): ExamWit
 export interface GoalView {
   targetGrade: number | null;
   exam: ExamWithDday | null;
-  /** 다음 목표 선택 UI 로 전환해야 하는지 (08 §4). */
+  /**
+   * 다음 목표 선택 UI 로 전환해야 하는지 (08 §4).
+   * 급수가 있고 회차가 비어 있으면 사용자가 회차를 나중에 고르기로 한 것이라 false 다.
+   */
   needsReselection: boolean;
 }
 
@@ -73,7 +77,7 @@ export function buildGoalView(
   now: Date,
 ): GoalView {
   if (exam == null) {
-    return { targetGrade, exam: null, needsReselection: true };
+    return { targetGrade, exam: null, needsReselection: targetGrade == null };
   }
 
   return {

@@ -32,8 +32,9 @@ export interface ExamView {
 
 export interface GoalView {
   targetGrade: number | null;
+  /** null 이고 needsReselection 이 false 면 회차를 나중에 고르기로 한 상태다 (§9 #20). */
   exam: ExamView | null;
-  /** 목표 회차가 지났거나 취소돼 다시 골라야 하는 상태 (08 §4) */
+  /** 목표를 고른 적이 없거나 목표 회차가 지났거나 취소돼 다시 골라야 하는 상태 (08 §4) */
   needsReselection: boolean;
 }
 
@@ -60,24 +61,59 @@ export interface SessionItem {
   /** 답한 문항에만 내려온다. 풀기 전에는 서버가 보내지 않는다. */
   correctIndex?: number;
   explanation?: string;
+  memoryKeyword?: string | null;
+  /** 고른 오답 보기의 해설. 정답이거나 해설이 없으면 null */
+  choiceNote?: string | null;
 }
 
 export interface SessionResponse {
   session: {
     id: string;
     studyDate: string;
+    /** 0 = 오늘 학습, 1 이상 = 추가 연습 회차 */
+    practiceRound: number;
     completedAt: string | null;
+    /** 완료 전에는 null. 서버가 validCount 와 같은 기준(void 제외)으로 센다. */
     score: number | null;
+    /** 채점 대상 문항 수. score 의 분모다. */
+    validCount: number;
     createdAt: string;
   };
   items: SessionItem[];
+}
+
+/** 추가 연습 현황 (GET/POST /v1/study/practice) */
+export interface PracticeStatus {
+  /** 서버 kill switch. 꺼져 있으면 시작 버튼을 숨긴다. */
+  enabled: boolean;
+  studyDate: string;
+  dailyCompleted: boolean;
+  maxRounds: number;
+  startedRounds: number;
+  completedRounds: number;
+  /** 오늘 가장 최근 추가 연습. 아직 없으면 null */
+  current: SessionResponse | null;
+  /** 오늘 학습 진행. 홈이 세션을 만들지 않고 시작/이어 풀기/결과 보기를 고른다. */
+  daily: DailyProgress;
+}
+
+/** 서버가 POST /v1/study/today 로 돌려줄 세션의 진행. 자정 유예창의 전날 세션이면 carriedOver */
+export interface DailyProgress {
+  started: boolean;
+  carriedOver: boolean;
+  completed: boolean;
+  answeredCount: number;
+  validCount: number;
+  /** 전날 시작한 오늘 학습이 미완료인 채 01:00 KST 유예창이 지났는지 (§9 #21) */
+  yesterdayClosed: boolean;
 }
 
 export interface AnswerResponse {
   isCorrect: boolean;
   correctIndex: number;
   explanation: string;
-  wrongAnswerNotes: string[] | null;
+  /** 고른 오답 보기의 해설(서버가 보기 번호로 찾음). 정답이거나 해설이 없으면 null */
+  choiceNote: string | null;
   memoryKeyword: string | null;
   answeredCount: number;
   validCount: number;
@@ -85,7 +121,13 @@ export interface AnswerResponse {
 }
 
 export interface CompleteResponse {
-  session: { id: string; studyDate: string; score: number; completedAt: string };
+  session: {
+    id: string;
+    studyDate: string;
+    practiceRound: number;
+    score: number;
+    completedAt: string;
+  };
   streak: { days: number; lastStreakDate: string };
   validCount: number;
   alreadyCompleted: boolean;
@@ -103,6 +145,8 @@ export interface WrongNoteItem {
   explanation: string;
   memoryKeyword: string | null;
   selectedIndex: number;
+  /** 마지막으로 고른 오답 보기의 해설. 그 보기의 해설이 없으면 null */
+  choiceNote: string | null;
   wrongCount: number;
   intervalStep: number;
   reviewDueAt: string | null;
@@ -153,6 +197,8 @@ export interface ProgressResponse {
     completed: boolean;
     score: number | null;
     answeredCount: number;
+    /** 채점 대상 문항 수. score 의 분모다. */
+    validCount: number;
   }[];
 }
 

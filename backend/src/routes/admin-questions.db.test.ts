@@ -140,6 +140,38 @@ describe('POST /admin/v1/questions', () => {
     expect(response.statusCode).toBe(400);
   });
 
+  it('보기별 해설 번호가 맞지 않으면 400 이고 아무것도 저장하지 않는다', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/admin/v1/questions',
+      headers: authHeaders(editorToken, 'create-notes-bad'),
+      // 정답은 ① 이다. ① 에 단 해설과 번호 없는 해설은 어느 보기 설명인지 확신할 수 없다.
+      payload: content({ wrongAnswerNotes: ['① 정답에 단 해설', '번호 없는 해설'] }),
+    });
+
+    expect(response.statusCode).toBe(400);
+    const issues = response.json<{ details: { issues: { path: string }[] } }>().details.issues;
+    expect(issues.map((issue) => issue.path)).toEqual(['wrongAnswerNotes', 'wrongAnswerNotes']);
+    const [row] = await sql<{ n: number }[]>`select count(*)::int as n from question_revisions`;
+    expect(row?.n).toBe(0);
+  });
+
+  it('번호가 맞는 보기별 해설은 그대로 저장한다', async () => {
+    const notes = ['② 보기 2 해설', '⑤ 보기 5 해설'];
+    const response = await app.inject({
+      method: 'POST',
+      url: '/admin/v1/questions',
+      headers: authHeaders(editorToken, 'create-notes-ok'),
+      payload: content({ wrongAnswerNotes: notes }),
+    });
+
+    expect(response.statusCode).toBe(201);
+    const [row] = await sql<{ notes: string[] }[]>`
+      select wrong_answer_notes as notes from question_revisions
+    `;
+    expect(row?.notes).toEqual(notes);
+  });
+
   it('정의되지 않은 시대는 400 이다', async () => {
     const response = await app.inject({
       method: 'POST',

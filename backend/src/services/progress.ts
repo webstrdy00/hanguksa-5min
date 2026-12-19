@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { questionRevisions } from '../db/schema/content.ts';
 import type { Era, Topic } from '../db/schema/enums.ts';
@@ -27,9 +27,12 @@ const RECENT_DAYS = 7;
 export interface DailyRecord {
   studyDate: StudyDate;
   completed: boolean;
-  /** 완료 전에는 null */
+  /** 완료 전에는 null. 오늘 결과 화면과 같이 voided 를 뺀 유효 문항 기준으로 센다. */
   score: number | null;
+  /** 유효 문항 중 답한 수 */
   answeredCount: number;
+  /** voided 를 제외한 채점 대상 문항 수. score 의 분모다. */
+  validCount: number;
 }
 
 export interface ProgressResponse extends ProgressView {
@@ -85,25 +88,51 @@ async function loadRecentDays(userId: string, now: Date): Promise<DailyRecord[]>
       id: studySessions.id,
       studyDate: studySessions.studyDate,
       completedAt: studySessions.completedAt,
-      score: studySessions.score,
     })
     .from(studySessions)
-    .where(and(eq(studySessions.userId, userId), gte(studySessions.studyDate, from)))
+    .where(
+      and(
+        eq(studySessions.userId, userId),
+        gte(studySessions.studyDate, from),
+        // 최근 기록은 날짜별 오늘 학습만 보여준다. 추가 연습은 숭련도에만 반영된다.
+        eq(studySessions.practiceRound, 0),
+      ),
+    )
     .orderBy(desc(studySessions.studyDate));
 
   // 세션마다 따로 세면 N+1 이 된다. 한 번에 묶어서 센다.
-  const answeredCounts = new Map<string, number>();
+  // 저장된 study_sessions.score 는 완료 시점 기록이라 이후 void 를 반영하지 않는다.
+  // 결과 화면과 같은 기준(유효 문항·유효 답안)으로 조회 시점에 다시 센다 (09 §2).
+  const counts = new Map<string, { valid: number; answered: number; correct: number }>();
   const sessionIds = sessions.map((session) => session.id);
 
   if (sessionIds.length > 0) {
+    const isValid = sql`${questionRevisions.status} <> 'voided'`;
     const counted = await db
-      .select({ sessionId: answers.sessionId, total: count() })
-      .from(answers)
-      .where(inArray(answers.sessionId, sessionIds))
-      .groupBy(answers.sessionId);
+      .select({
+        sessionId: studySessionItems.sessionId,
+        valid: sql<number>`count(*) filter (where ${isValid})`.mapWith(Number),
+        answered: sql<number>`count(${answers.sessionId}) filter (where ${isValid})`.mapWith(
+          Number,
+        ),
+        correct: sql<number>`count(*) filter (where ${isValid} and ${answers.isCorrect})`.mapWith(
+          Number,
+        ),
+      })
+      .from(studySessionItems)
+      .innerJoin(questionRevisions, eq(questionRevisions.id, studySessionItems.questionRevisionId))
+      .leftJoin(
+        answers,
+        and(
+          eq(answers.sessionId, studySessionItems.sessionId),
+          eq(answers.questionRevisionId, studySessionItems.questionRevisionId),
+        ),
+      )
+      .where(inArray(studySessionItems.sessionId, sessionIds))
+      .groupBy(studySessionItems.sessionId);
 
     for (const row of counted) {
-      answeredCounts.set(row.sessionId, row.total);
+      counts.set(row.sessionId, { valid: row.valid, answered: row.answered, correct: row.correct });
     }
   }
 
@@ -113,12 +142,15 @@ async function loadRecentDays(userId: string, now: Date): Promise<DailyRecord[]>
   for (let offset = RECENT_DAYS - 1; offset >= 0; offset -= 1) {
     const date = addDays(today, -offset);
     const session = byDate.get(date);
+    const counted = session == null ? undefined : counts.get(session.id);
+    const completed = session?.completedAt != null;
 
     records.push({
       studyDate: date,
-      completed: session?.completedAt != null,
-      score: session?.score ?? null,
-      answeredCount: session == null ? 0 : (answeredCounts.get(session.id) ?? 0),
+      completed,
+      score: completed ? (counted?.correct ?? 0) : null,
+      answeredCount: counted?.answered ?? 0,
+      validCount: counted?.valid ?? 0,
     });
   }
 

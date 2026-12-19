@@ -9,7 +9,52 @@ import {
   missingPublishRequirements,
   nextRevisionNumber,
   requiresStatusReason,
+  selectedChoiceNote,
+  wrongAnswerNoteProblems,
 } from './questions.ts';
+
+describe('selectedChoiceNote (고른 오답 보기의 해설)', () => {
+  // 정답 ②. 배열 순서와 보기 번호를 일부러 어긋나게 둔다.
+  const notes = ['⑤ 마 해설', '① 가 해설', '④ 라 해설'];
+
+  it('배열 순서가 아니라 보기 번호로 찾는다', () => {
+    expect(selectedChoiceNote(notes, 0, 1)).toBe('① 가 해설');
+    expect(selectedChoiceNote(notes, 4, 1)).toBe('⑤ 마 해설');
+  });
+
+  it('정답을 골랐거나 그 보기의 해설이 없으면 null 이다', () => {
+    expect(selectedChoiceNote(['② 잘못 달린 해설', ...notes], 1, 1)).toBeNull();
+    expect(selectedChoiceNote(notes, 2, 1)).toBeNull();
+  });
+
+  it('저장값이 배열이 아니거나 문자열이 아닌 항목은 무시한다', () => {
+    expect(selectedChoiceNote(null, 0, 1)).toBeNull();
+    expect(selectedChoiceNote({ 0: '① 가' }, 0, 1)).toBeNull();
+    expect(selectedChoiceNote([3, null, '① 가 해설'], 0, 1)).toBe('① 가 해설');
+  });
+});
+
+describe('wrongAnswerNoteProblems (보기별 해설 연결)', () => {
+  it('오답 보기마다 번호가 맞게 달린 해설은 통과한다. 일부 보기만 있어도 된다', () => {
+    expect(wrongAnswerNoteProblems(['① 가', '③ 다', '④ 라', '⑤ 마'], 5, 1)).toEqual([]);
+    expect(wrongAnswerNoteProblems(['⑤ 마'], 5, 0)).toEqual([]);
+    expect(wrongAnswerNoteProblems([], 5, 0)).toEqual([]);
+  });
+
+  it.each([
+    ['번호 없음', ['가 해설'], 0, '1번째 해설이 보기 번호(①~⑤)로 시작하지 않아요.'],
+    ['정답 번호', ['② 정답인데 오답 해설'], 1, '②는 정답이라 오답 해설을 달 수 없어요.'],
+    ['번호 중복', ['① 가', '① 또 가'], 4, '① 해설이 두 번 있어요.'],
+    ['보기 범위 밖', ['⑤ 마'], 0, '1번째 해설이 보기 번호(①~④)로 시작하지 않아요.'],
+  ] as const)('%s이면 저장할 수 없다', (_, notes, correctIndex, message) => {
+    const choiceCount = message.includes('④)') ? 4 : 5;
+    expect(wrongAnswerNoteProblems(notes, choiceCount, correctIndex)).toEqual([message]);
+  });
+
+  it('번호 앞에 공백이 있으면 번호로 읽지 않는다', () => {
+    expect(wrongAnswerNoteProblems([' ① 가'], 5, 1)).toHaveLength(1);
+  });
+});
 
 describe('상태 전이표 (04 §6 + 08 §1)', () => {
   const allowed: [QuestionStatus, QuestionStatus][] = [

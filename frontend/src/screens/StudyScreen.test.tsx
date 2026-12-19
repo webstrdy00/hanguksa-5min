@@ -51,8 +51,10 @@ const session: SessionResponse = {
   session: {
     id: 'session-1',
     studyDate: '2026-08-23',
+    practiceRound: 0,
     completedAt: null,
     score: null,
+    validCount: 5,
     createdAt: '2026-08-23T00:00:00.000Z',
   },
   items: [makeItem(0), makeItem(1), makeItem(2), makeItem(3), makeItem(4)],
@@ -62,7 +64,7 @@ const answerResponse: AnswerResponse = {
   isCorrect: false,
   correctIndex: 0,
   explanation: '정답 근거 해설입니다',
-  wrongAnswerNotes: null,
+  choiceNote: '② 둘째 보기는 다른 시대 제도예요',
   memoryKeyword: '고려 제도',
   answeredCount: 1,
   validCount: 5,
@@ -136,6 +138,8 @@ function authoritativeSession(status: 409 | 422): SessionResponse {
               correctIndex: 0,
               isCorrect: false,
               explanation: '서버에 저장된 해설입니다',
+              choiceNote: '④ 서버에 저장된 넷째 보기 해설',
+              memoryKeyword: '서버 키워드',
             }
           : { voided: true },
       ),
@@ -158,18 +162,88 @@ afterEach(() => {
 });
 
 describe('StudyScreen', () => {
-  it('미답 문항이 하나 남아 있으면 결과가 아니라 다음 문제로 안내한다', async () => {
+  it.each([
+    { answered: [0], first: 1 },
+    { answered: [0, 1], first: 2 },
+    { answered: [0, 1, 2, 3], first: 4 },
+    // 앞 문항을 건너뛰고 뒤 문항부터 답한 경우에도 남은 첫 문항으로 간다.
+    { answered: [1, 2], first: 0 },
+  ])('다시 들어오면 답한 문항 $answered 을 건너뛰고 문항 $first 부터 보여준다', async (c) => {
     mockFetch(() => ({
       ...session,
       items: session.items.map((item, index) =>
-        index === 4 ? item : { ...item, answered: true, selectedIndex: 1, correctIndex: 0 },
+        c.answered.includes(index)
+          ? { ...item, answered: true, selectedIndex: 1, correctIndex: 0, isCorrect: false }
+          : item,
       ),
     }));
     renderScreen();
-    await screen.findByText('문항 0 입니다');
+    expect(await screen.findByText(`문항 ${c.first} 입니다`)).toBeTruthy();
+    // 이미 본 해설이 아니라 풀 문제가 먼저 나온다.
+    expect(screen.queryByText('틀렸어요')).toBeNull();
+    expect(screen.getByRole('button', { name: '답 제출하기' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '결과 보기' })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: '다음 문제' }));
-    expect(await screen.findByText('문항 4 입니다')).toBeTruthy();
+  });
+
+  it.each([
+    ['완료 전', null],
+    ['완료 후', '2026-08-23T00:05:00.000Z'],
+  ])('모두 답한 세션에 다시 들어오면(%s) 결과 화면으로 보낸다', async (_, completedAt) => {
+    mockFetch(() => ({
+      ...session,
+      session: { ...session.session, completedAt },
+      items: session.items.map((item) => ({
+        ...item,
+        answered: true,
+        selectedIndex: 1,
+        correctIndex: 0,
+        isCorrect: false,
+      })),
+    }));
+    renderScreen();
+    expect(await screen.findByText('테스트 결과 화면')).toBeTruthy();
+  });
+
+  it('답안 저장 뒤 같은 세션이 다시 조회돼도 방금 채점한 해설에 머문다', async () => {
+    let answered = false;
+    let refetched = false;
+    vi.stubGlobal('fetch', (input: string) => {
+      if (String(input).includes('/answer')) {
+        answered = true;
+        return Promise.resolve(Response.json(answerResponse));
+      }
+      if (answered) refetched = true;
+      return Promise.resolve(
+        Response.json(
+          answered
+            ? {
+                ...session,
+                items: [
+                  makeItem(0, {
+                    answered: true,
+                    selectedIndex: 1,
+                    correctIndex: 0,
+                    isCorrect: false,
+                    explanation: answerResponse.explanation,
+                  }),
+                  ...session.items.slice(1),
+                ],
+              }
+            : session,
+        ),
+      );
+    });
+    renderScreen();
+    await screen.findByText('문항 0 입니다');
+    await userEvent.click(screen.getAllByRole('radio')[1]!);
+    await userEvent.click(screen.getByRole('button', { name: '답 제출하기' }));
+    await screen.findByText('정답 근거 해설입니다');
+    // 답안 저장 뒤 재조회가 끝나도 자동으로 다음 문항으로 넘어가지 않는다.
+    await waitFor(() => expect(refetched).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText('문항 0 입니다')).toBeTruthy();
+    expect(screen.getByText('정답 근거 해설입니다')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '다음 문제' })).toBeTruthy();
   });
 
   it('마지막 답안 저장 후 세션 재조회가 지연돼도 결과로 이동한다', async () => {
@@ -245,6 +319,25 @@ describe('StudyScreen', () => {
       { questionRevisionId: 'rev-0', selectedIndex: 2 },
       { questionRevisionId: 'rev-0', selectedIndex: 2 },
     ]);
+  });
+
+  it('채점되면 해설을 화면에 들여오고, 다음 문제는 문제 제목부터 시작한다', async () => {
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
+    mockFetch((url) => (url.includes('/answer') ? answerResponse : session));
+    renderScreen();
+    await screen.findByText('문항 0 입니다');
+    await userEvent.click(screen.getAllByRole('radio')[1]!);
+    await userEvent.click(screen.getByRole('button', { name: '답 제출하기' }));
+
+    const explanation = await screen.findByText('정답 근거 해설입니다');
+    // 포커스는 채점 결과와 해설을 담은 상자로 간다. 스크린리더가 결과부터 읽는다.
+    await waitFor(() => expect(document.activeElement?.contains(explanation)).toBe(true));
+    expect(scrolled).toHaveBeenCalledWith(expect.objectContaining({ block: 'nearest' }));
+
+    await userEvent.click(screen.getByRole('button', { name: '다음 문제' }));
+    const prompt = await screen.findByRole('heading', { name: '문항 1 입니다' });
+    expect(document.activeElement).toBe(prompt);
+    scrolled.mockRestore();
   });
 
   it.each([
@@ -362,6 +455,11 @@ describe('StudyScreen', () => {
       await userEvent.click(screen.getAllByRole('radio')[2]!);
       await userEvent.click(screen.getByRole('button', { name: '답 제출하기' }));
       await screen.findByText(status === 409 ? '서버에 저장된 해설입니다' : '확인 중인 문항');
+      if (status === 409) {
+        // 제출하려던 ③이 아니라 서버에 저장된 ④의 해설과 키워드를 보여 준다.
+        expect(screen.getByText('④ 서버에 저장된 넷째 보기 해설')).toBeTruthy();
+        expect(screen.getByText('기억 키워드 · 서버 키워드')).toBeTruthy();
+      }
       await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
       expect(sessionRequests).toBe(2);
       expect(answerRequests).toBe(1);
@@ -557,25 +655,22 @@ describe('StudyScreen', () => {
         await userEvent.click(screen.getByRole('button', { name: /다음 문제|결과 보기/ }));
       }
     }
-  });
+    // 다섯 문항을 끝까지 클릭하는 긴 시나리오라 전체 검사 부하에서는 기본 5초를 넘길 수 있다.
+  }, 15_000);
 
-  it('재진입한 해설에서는 서버에 저장된 선택을 표시한다', async () => {
+  it('마지막 문항만 void 로 남아 있으면 제외 안내를 보여 주고 결과로 넘긴다', async () => {
     mockFetch(() => ({
       ...session,
-      items: [
-        makeItem(0, {
-          answered: true,
-          selectedIndex: 3,
-          correctIndex: 0,
-          isCorrect: false,
-          explanation: answerResponse.explanation,
-        }),
-        ...session.items.slice(1),
-      ],
+      items: session.items.map((item, index) =>
+        index === 4
+          ? { ...item, voided: true }
+          : { ...item, answered: true, selectedIndex: 3, correctIndex: 0, isCorrect: false },
+      ),
     }));
     renderScreen();
-    await screen.findByText('내 선택');
-    expect(screen.getAllByRole<HTMLInputElement>('radio')[3]!.checked).toBe(true);
+    await screen.findByText('확인 중인 문항');
+    await userEvent.click(screen.getByRole('button', { name: '다음 문제' }));
+    expect(await screen.findByText('테스트 결과 화면')).toBeTruthy();
   });
 
   it('풀기 전에는 정답과 해설을 보여주지 않는다', async () => {
@@ -625,6 +720,26 @@ describe('StudyScreen', () => {
     expect(screen.getByText('틀렸어요')).toBeTruthy();
     expect(screen.getByText('정답')).toBeTruthy();
     expect(screen.getByText('내 선택')).toBeTruthy();
+    // 고른 오답 보기가 왜 틀렸는지 함께 보여 준다 (01 PRD).
+    expect(screen.getByText('내가 고른 보기')).toBeTruthy();
+    expect(screen.getByText('② 둘째 보기는 다른 시대 제도예요')).toBeTruthy();
+    expect(screen.getByText('기억 키워드 · 고려 제도')).toBeTruthy();
+  });
+
+  it('정답이거나 고른 보기의 해설이 없으면 보기 해설 칸을 만들지 않는다', async () => {
+    mockFetch((url) =>
+      url.includes('/answer')
+        ? { ...answerResponse, isCorrect: true, correctIndex: 1, choiceNote: null }
+        : session,
+    );
+    renderScreen();
+
+    await screen.findByText('문항 0 입니다');
+    await userEvent.click(screen.getAllByRole('radio')[1]!);
+    await userEvent.click(screen.getByRole('button', { name: '답 제출하기' }));
+
+    await screen.findByText('맞았어요');
+    expect(screen.queryByText('내가 고른 보기')).toBeNull();
   });
 
   it('제출 후에는 선택지를 바꿀 수 없다', async () => {
@@ -688,10 +803,16 @@ describe('StudyScreen', () => {
       expect(screen.getByText('문항 0 입니다')).toBeTruthy();
     });
 
+    const bar = screen.getByRole('progressbar', { name: '문제 진행' });
+    expect(bar.getAttribute('aria-valuetext')).toBe('5문제 중 1번째');
+
     await userEvent.click(screen.getByRole('button', { name: '오류 제보' }));
 
     expect(screen.getByRole('dialog', { name: '문항 오류 제보' })).toBeTruthy();
     expect(screen.getByText('고른 답은 전송되지 않아요.')).toBeTruthy();
+    // 기본 선택이 없어 사유를 고르기 전에는 제출할 수 없다.
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '제보하기' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: '닫기' })).toBeTruthy();
   });
 });
 
@@ -766,28 +887,9 @@ describe('StudyScreen first usable question impression', () => {
 
   const unavailable: Array<{ name: string; data: SessionResponse; button: string }> = [
     {
-      name: 'answered-only',
-      data: { ...session, items: session.items.map((item) => ({ ...item, answered: true })) },
-      button: '결과 보기',
-    },
-    {
-      name: 'explanation with later unanswered questions',
-      data: { ...session, items: [makeItem(0, { answered: true }), ...session.items.slice(1)] },
-      button: '다음 문제',
-    },
-    {
       name: 'void with later unanswered questions',
       data: { ...session, items: [makeItem(0, { voided: true }), ...session.items.slice(1)] },
       button: '다음 문제',
-    },
-    {
-      name: 'completed-only',
-      data: {
-        ...session,
-        session: { ...session.session, completedAt: '2026-08-23T00:05:00.000Z' },
-        items: session.items.map((item) => ({ ...item, answered: true })),
-      },
-      button: '결과 보기',
     },
     { name: 'empty', data: { ...session, items: [] }, button: '홈으로' },
     {
@@ -820,7 +922,43 @@ describe('StudyScreen first usable question impression', () => {
     expect(trackImpression).not.toHaveBeenCalled();
   });
 
-  it.each(['voided', 'answered'] as const)(
+  it.each(['answered-only', 'completed-only'] as const)(
+    'does not emit for %s and leaves for the result',
+    async (name) => {
+      renderScreen(
+        false,
+        cachedClient({
+          ...session,
+          session: {
+            ...session.session,
+            completedAt: name === 'completed-only' ? '2026-08-23T00:05:00.000Z' : null,
+          },
+          items: session.items.map((item) => ({ ...item, answered: true })),
+        }),
+      );
+      expect(await screen.findByText('테스트 결과 화면')).toBeTruthy();
+      advanceFrame();
+      advanceFrame();
+      expect(trackImpression).not.toHaveBeenCalled();
+    },
+  );
+
+  it('re-entry after an answered question emits for the first unanswered one', () => {
+    renderScreen(
+      false,
+      cachedClient({
+        ...session,
+        items: [makeItem(0, { answered: true }), ...session.items.slice(1)],
+      }),
+    );
+    expect(screen.getByText('문항 1 입니다')).toBeTruthy();
+    advanceFrame();
+    vi.mocked(performance.now).mockReturnValue(1_500);
+    advanceFrame();
+    expect(trackImpression).toHaveBeenCalledOnce();
+  });
+
+  it.each(['voided'] as const)(
     'waits until leaving the %s question for a usable one',
     async (flag) => {
       renderScreen(

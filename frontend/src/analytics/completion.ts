@@ -17,6 +17,7 @@ interface Delivery {
 }
 
 const MAX_SESSIONS = 32;
+const practiceReported = new WeakMap<QueryClient, Set<string>>();
 const MAX_ATTEMPTS = 3;
 const deliveries = new WeakMap<QueryClient, Map<string, Delivery>>();
 
@@ -71,5 +72,31 @@ export function reportDailyStudyCompletion(client: QueryClient, signal: Completi
   const attempted = delivery;
   void trackComplete('daily_study', attempted.params).then((succeeded) => {
     attempted.status = succeeded ? 'succeeded' : 'pending';
+  });
+}
+
+/**
+ * 추가 연습 완료 (AGENTS.md §9 #19). 대표 전환(complete_daily_study)과 분리한 보조 지표다.
+ *
+ * 문서당 세션마다 한 번만 보낸다. 재시도 장부는 두지 않는다(운영 지표가 아니라 참고 지표).
+ * 세션 ID 는 메모리 중복 방지에만 쓰고 이벤트 속성에 넣지 않는다.
+ */
+export function reportExtraPracticeCompletion(
+  client: QueryClient,
+  signal: { sessionId: string; round: number; score: number; validCount: number },
+): void {
+  let reported = practiceReported.get(client);
+  if (reported == null) {
+    reported = new Set();
+    practiceReported.set(client, reported);
+  }
+  if (reported.has(signal.sessionId)) return;
+  if (reported.size >= MAX_SESSIONS) reported.clear();
+  reported.add(signal.sessionId);
+
+  void trackComplete('extra_practice', {
+    round: signal.round,
+    score: signal.score,
+    valid_count: signal.validCount,
   });
 }

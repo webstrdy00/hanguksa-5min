@@ -15,6 +15,7 @@ import { writeAuditLog } from './audit.ts';
  */
 
 export const FLAG_DAILY_STUDY = 'daily_study';
+export const FLAG_EXTRA_PRACTICE = 'extra_practice';
 export const FLAG_PUSH_NOTIFICATION = 'push_notification';
 export const FLAG_QUESTION_REPORT = 'question_report';
 

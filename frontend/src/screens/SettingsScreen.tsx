@@ -13,6 +13,7 @@ import {
   StatusTag,
 } from '../components/common.tsx';
 import { openPrivacyPolicy } from '../legal/privacy.ts';
+import { colors, formatDday } from '../theme.ts';
 
 /**
  * 설정 (02 UX §3).
@@ -45,11 +46,28 @@ export function SettingsScreen(): JSX.Element {
               style={{
                 padding: 16,
                 borderRadius: 12,
-                border: '1px solid #e5e8eb',
+                border: `1px solid ${colors.border}`,
               }}
             >
-              {data.goal.exam == null ? (
-                <p style={{ margin: 0, fontSize: 15, color: '#6b7684' }}>
+              {data.goal.exam == null && data.goal.targetGrade != null ? (
+                // 회차를 나중에 고르기로 한 상태 (§9 #20)
+                <>
+                  <p style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>
+                    심화 {data.goal.targetGrade}급 목표
+                  </p>
+                  <p
+                    style={{
+                      margin: '4px 0 0',
+                      fontSize: 15,
+                      lineHeight: 1.5,
+                      color: colors.textSecondary,
+                    }}
+                  >
+                    시험 회차는 아직 고르지 않았어요.
+                  </p>
+                </>
+              ) : data.goal.exam == null ? (
+                <p style={{ margin: 0, fontSize: 15, color: colors.textSecondary }}>
                   아직 목표를 고르지 않았어요.
                 </p>
               ) : (
@@ -58,8 +76,15 @@ export function SettingsScreen(): JSX.Element {
                     제{data.goal.exam.round}회 심화
                     {data.goal.targetGrade != null && ` · ${data.goal.targetGrade}급 목표`}
                   </p>
-                  <p style={{ margin: '4px 0 0', fontSize: 14, color: '#6b7684' }}>
-                    {data.goal.exam.examDate} · D-{data.goal.exam.dday}
+                  <p
+                    style={{
+                      margin: '4px 0 0',
+                      fontSize: 15,
+                      lineHeight: 1.5,
+                      color: colors.textSecondary,
+                    }}
+                  >
+                    {data.goal.exam.examDate} · {formatDday(data.goal.exam.dday)}
                   </p>
                   {data.goal.needsReselection && (
                     <p style={{ marginTop: 8 }}>
@@ -90,14 +115,21 @@ export function SettingsScreen(): JSX.Element {
                   padding: 14,
                   marginBottom: 8,
                   borderRadius: 12,
-                  background: '#f9fafb',
-                  fontSize: 14,
+                  background: colors.surfaceSubtle,
+                  fontSize: 15,
                   lineHeight: 1.6,
-                  color: '#4e5968',
+                  color: colors.textSecondary,
                 }}
               >
                 {notice.message}
-                <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: '#8b95a1' }}>
+                <span
+                  style={{
+                    display: 'block',
+                    marginTop: 4,
+                    fontSize: 13,
+                    color: colors.textSecondary,
+                  }}
+                >
                   {notice.publishedAt.slice(0, 10)}
                 </span>
               </li>
@@ -116,8 +148,8 @@ export function SettingsScreen(): JSX.Element {
         <p
           style={{
             margin: '0 0 12px',
-            color: '#6b7684',
-            fontSize: 14,
+            color: colors.textSecondary,
+            fontSize: 15,
             lineHeight: 1.6,
           }}
         >

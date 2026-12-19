@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { queryKeys } from '../api/hooks.ts';
 import type { CompleteResponse, SessionResponse } from '../api/types.ts';
@@ -18,8 +18,10 @@ function makeSession(completed = false): SessionResponse {
     session: {
       id: 'MOCK-session',
       studyDate: '2026-09-06',
+      practiceRound: 0,
       completedAt: completed ? '2026-09-06T10:00:00Z' : null,
       score: completed ? 4 : null,
+      validCount: 5,
       createdAt: '2026-09-06T09:00:00Z',
     },
     items: Array.from({ length: 5 }, (_, index) => ({
@@ -46,6 +48,7 @@ function makeComplete(alreadyCompleted = false): CompleteResponse {
     session: {
       id: 'MOCK-session',
       studyDate: '2026-09-06',
+      practiceRound: 0,
       score: 4,
       completedAt: '2026-09-06T10:00:00Z',
     },
@@ -63,12 +66,18 @@ function renderScreen(client = new QueryClient({ defaultOptions: { queries: { re
           <Routes>
             <Route path="/result" element={<ResultScreen />} />
             <Route path="/study" element={<p>MOCK 이어서 학습</p>} />
+            <Route path="/wrong-notes" element={<WrongNotesProbe />} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>
     </StrictMode>,
   );
   return { ...view, client };
+}
+
+function WrongNotesProbe(): JSX.Element {
+  const location = useLocation();
+  return <p>MOCK 오답노트 {location.search}</p>;
 }
 
 beforeEach(() => {
@@ -125,11 +134,22 @@ it('이미 완료한 결과에 재진입해도 완료를 다시 요청하지 않
   const calls: string[] = [];
   vi.stubGlobal('fetch', (input: string) => {
     calls.push(String(input));
+    if (String(input).includes('/v1/progress')) {
+      return Promise.resolve(
+        Response.json({
+          eras: [],
+          summary: { totalSeen: 5, totalCorrect: 4, accuracyPercent: 80, weakEras: [] },
+          streak: { days: 3, lastStreakDate: '2026-09-06' },
+          recentDays: [],
+        }),
+      );
+    }
     return Promise.resolve(Response.json(makeSession(true)));
   });
   renderScreen();
   await screen.findByText('오늘의 결과');
   expect(screen.getByText('4')).toBeTruthy();
+  expect(await screen.findByText('연속 학습 3일째')).toBeTruthy();
   expect(calls.filter((url) => url.includes('/complete'))).toHaveLength(0);
   await waitFor(() =>
     expect(analytics.log).toHaveBeenCalledExactlyOnceWith({
@@ -151,6 +171,30 @@ it('오답이 복습 슬롯보다 많아도 모두 내일 출제된다고 약속
   expect(screen.queryByText(/내일 복습 문제로 다시 만나요/)).toBeNull();
 });
 
+it('틀린 시대마다 그 시대 오답노트로 가는 선택지를 주고 제외 문항 시대는 빼다', async () => {
+  const state = makeSession(true);
+  state.session.score = 2;
+  state.session.validCount = 4;
+  const eras = ['goryeo', 'modern', 'goryeo', 'ancient', 'joseon_early'];
+  state.items = state.items.map((item, index) => ({
+    ...item,
+    era: eras[index] ?? 'goryeo',
+    // 0·1번(고려·현대) 오답, 3번(고대)은 오답이지만 제외, 나머지는 정답
+    isCorrect: index >= 2 && index !== 3,
+    voided: index === 3,
+  }));
+  vi.stubGlobal('fetch', () => Promise.resolve(Response.json(state)));
+  renderScreen();
+
+  const list = await screen.findByRole('list', { name: '시대별 오답 보기' });
+  expect([...list.querySelectorAll('a')].map((link) => link.textContent)).toEqual([
+    '고려 오답 보기',
+    '현대 오답 보기',
+  ]);
+  await userEvent.click(screen.getByRole('link', { name: '현대 오답 보기' }));
+  expect(await screen.findByText('MOCK 오답노트 ?era=modern')).toBeTruthy();
+});
+
 it('모두 맞혀도 다음 날 신규 문항만 출제된다고 약속하지 않는다', async () => {
   const state = makeSession(true);
   state.session.score = 5;
@@ -159,12 +203,15 @@ it('모두 맞혀도 다음 날 신규 문항만 출제된다고 약속하지 �
   renderScreen();
   await screen.findByText(/오늘은 모두 맞혔어요/);
   expect(screen.getByText(/복습 일정과 학습 기록에 맞춰 5문제를 준비해요/)).toBeTruthy();
+  expect(screen.queryByRole('list', { name: '시대별 오답 보기' })).toBeNull();
   expect(screen.queryByText(/내일은 새로운 문제로/)).toBeNull();
 });
 
 it('일부 문항이 제외되면 유효 문항에 한해서만 모두 정답이라고 안내한다', async () => {
   const state = makeSession(true);
+  // 서버는 void 를 뺀 같은 기준으로 점수와 분모를 함께 내려준다.
   state.session.score = 4;
+  state.session.validCount = 4;
   state.items = state.items.map((item, index) => ({
     ...item,
     voided: index === 0,
@@ -181,11 +228,14 @@ it('일부 문항이 제외되면 유효 문항에 한해서만 모두 정답이
 it('모든 문항이 제외되면 학습 완료를 유지하되 모두 정답이라고 안내하지 않는다', async () => {
   const state = makeSession(true);
   state.session.score = 0;
+  state.session.validCount = 0;
   state.items = state.items.map((item) => ({ ...item, voided: true }));
   vi.stubGlobal('fetch', () => Promise.resolve(Response.json(state)));
   renderScreen();
   await screen.findByText(/오늘 학습을 마쳤어요/);
-  expect(screen.getByText('/ 0')).toBeTruthy();
+  // 0/0 같은 점수 대신 채점 대상이 없다고 알린다.
+  expect(screen.getByText('채점 대상 없음')).toBeTruthy();
+  expect(screen.queryByText('/ 0')).toBeNull();
   expect(screen.getByText(/학습 완료와 연속 학습일은 그대로예요/)).toBeTruthy();
   expect(screen.queryByText(/모두 맞혔어요/)).toBeNull();
 });
@@ -463,6 +513,7 @@ it.each([false, true])(
   async (alreadyCompleted) => {
     const state = makeSession(alreadyCompleted);
     state.session.score = alreadyCompleted ? 0 : null;
+    state.session.validCount = 0;
     state.items = state.items.map((item) => ({ ...item, voided: true, answered: false }));
     const response = makeComplete();
     response.session.score = 0;
@@ -476,7 +527,8 @@ it.each([false, true])(
     });
     renderScreen();
     await screen.findByText('모든 문항이 제외되어 채점 대상 문항이 없어요.');
-    expect(screen.getByText('/ 0')).toBeTruthy();
+    expect(screen.getByText('채점 대상 없음')).toBeTruthy();
+    expect(screen.queryByText('/ 0')).toBeNull();
     expect(screen.queryByText(/모두 맞혔어요/)).toBeNull();
     expect(screen.queryByRole('heading', { name: '내일은 이렇게 준비해요' })).toBeNull();
     expect(screen.queryByRole('button', { name: '이어서 풀기' })).toBeNull();
