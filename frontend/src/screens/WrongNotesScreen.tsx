@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMarkReviewed, useWrongNotes } from '../api/hooks.ts';
 import { trackComplete, trackScreen } from '../analytics/events.ts';
 import { ERA_LABELS, type WrongNoteItem } from '../api/types.ts';
@@ -13,15 +13,17 @@ import {
   Section,
   StatusTag,
 } from '../components/common.tsx';
+import { parseWrongNotesFilter, type WrongNotesTab } from './wrong-notes-path.ts';
 
 /**
  * 오답노트 (02 UX §3, 03 §3).
  *
  * 미복습 / 복습완료 탭과 시대 필터를 제공한다.
+ * 필터는 주소(?tab=&era=)에 둔다. 학습현황·결과 화면에서 특정 시대로 바로 열고, 뒤로가기에도 유지된다.
  * 사용자가 실제로 푼 revision 이 그대로 보인다. 문항이 수정돼도 그때 본 내용이다 (09 §2).
  */
 
-type Tab = 'unreviewed' | 'reviewed' | 'all';
+type Tab = WrongNotesTab;
 
 const TABS: { value: Tab; label: string }[] = [
   { value: 'unreviewed', label: '미복습' },
@@ -29,10 +31,25 @@ const TABS: { value: Tab; label: string }[] = [
   { value: 'all', label: '전체' },
 ];
 
+const EMPTY_NOUN: Record<Tab, string> = {
+  unreviewed: '미복습 오답이',
+  reviewed: '복습한 문항이',
+  all: '틀린 문항이',
+};
+
 export function WrongNotesScreen(): JSX.Element {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>('unreviewed');
-  const [era, setEra] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const { tab, era } = parseWrongNotesFilter(params);
+  // 필터만 바꾼 것이라 방문 기록을 쌓지 않는다.
+  const setFilter = (next: { tab: Tab; era: string | null }): void => {
+    const query = new URLSearchParams();
+    if (next.tab !== 'unreviewed') query.set('tab', next.tab);
+    if (next.era != null) query.set('era', next.era);
+    setParams(query, { replace: true });
+  };
+  const setTab = (value: Tab): void => setFilter({ tab: value, era });
+  const setEra = (value: string | null): void => setFilter({ tab, era: value });
   const notes = useWrongNotes(tab, era, true);
   // 받은 페이지를 한 목록으로 합친다. 페이지 사이에 목록이 바뀌어 겹친 문항은 한 번만 보여 준다.
   const pages = notes.data?.pages;
@@ -52,6 +69,18 @@ export function WrongNotesScreen(): JSX.Element {
   useEffect(() => {
     trackScreen('wrong_notes');
   }, []);
+
+  // 다른 화면에서 뒤쪽 시대(예: 현대)로 열면 고른 칩이 화면 밖에 있다. 그 칩이 보이게 가로로만 넘긴다.
+  const chipRow = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = chipRow.current;
+    const active = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (row == null || active == null) return;
+    const left = active.offsetLeft - row.offsetLeft;
+    if (left < row.scrollLeft || left + active.offsetWidth > row.scrollLeft + row.clientWidth) {
+      row.scrollLeft = Math.max(0, left - 20);
+    }
+  }, [era]);
 
   return (
     <Screen>
@@ -88,6 +117,7 @@ export function WrongNotesScreen(): JSX.Element {
         </div>
 
         <div
+          ref={chipRow}
           style={{ display: 'flex', gap: 6, marginTop: 12, overflowX: 'auto', paddingBottom: 4 }}
         >
           <FilterChip label="전체 시대" active={era == null} onClick={() => setEra(null)} />
@@ -116,11 +146,22 @@ export function WrongNotesScreen(): JSX.Element {
           data.items.length === 0 && era != null ? (
             // 필터 때문에 비었는데 "아직 없어요"라고 하면 기록이 사라진 것처럼 보인다.
             <EmptyState
-              title={`${ERA_LABELS[era] ?? era} 시대에 ${tab === 'reviewed' ? '복습한' : '틀린'} 문항이 없어요`}
+              title={`${ERA_LABELS[era] ?? era} 시대에 ${EMPTY_NOUN[tab]} 없어요`}
               description="다른 시대를 고르거나 전체 시대로 볼 수 있어요."
               action={
                 <ActionButton variant="secondary" onClick={() => setEra(null)}>
                   전체 시대 보기
+                </ActionButton>
+              }
+            />
+          ) : data.items.length === 0 && tab === 'unreviewed' ? (
+            // 미복습만 비었을 수 있다. 오답이 없다고 단정하지 않고 전체 오답으로 안내한다.
+            <EmptyState
+              title="미복습 오답이 없어요"
+              description="틀린 문항을 모두 다시 봤거나 아직 틀린 문항이 없어요."
+              action={
+                <ActionButton variant="secondary" onClick={() => setTab('all')}>
+                  전체 오답 보기
                 </ActionButton>
               }
             />

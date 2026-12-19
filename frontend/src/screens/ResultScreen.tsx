@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   useCompleteSession,
   usePracticeStatus,
@@ -27,6 +27,7 @@ import {
   Section,
   StatusTag,
 } from '../components/common.tsx';
+import { wrongNotesPath } from './wrong-notes-path.ts';
 
 /**
  * 오늘 결과 (02 UX §3).
@@ -287,6 +288,43 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
                         {wrongItems.length}개를 틀렸어요. 오답은 복습 일정에 따라 일부씩 다시
                         나와요.
                       </p>
+                    )}
+                    {wrongEras.length > 0 && (
+                      // 틀린 시대를 골라 그 시대 오답만 바로 볼 수 있다 (IMPROVEMENTS #6).
+                      <ul
+                        aria-label="시대별 오답 보기"
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: 8,
+                          listStyle: 'none',
+                          padding: 0,
+                          margin: '12px 0 0',
+                        }}
+                      >
+                        {wrongEras.map((era) => (
+                          <li key={era}>
+                            <Link
+                              to={wrongNotesPath(era)}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                minHeight: 44,
+                                padding: '0 14px',
+                                borderRadius: 999,
+                                border: '1px solid #e5e8eb',
+                                background: '#fff',
+                                color: '#333d4b',
+                                fontSize: 14,
+                                fontWeight: 600,
+                                textDecoration: 'none',
+                              }}
+                            >
+                              {ERA_LABELS[era] ?? era} 오답 보기
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
                     )}
                   </div>
                 </Section>

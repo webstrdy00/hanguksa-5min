@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { queryKeys } from '../api/hooks.ts';
 import type { CompleteResponse, SessionResponse } from '../api/types.ts';
@@ -66,12 +66,18 @@ function renderScreen(client = new QueryClient({ defaultOptions: { queries: { re
           <Routes>
             <Route path="/result" element={<ResultScreen />} />
             <Route path="/study" element={<p>MOCK 이어서 학습</p>} />
+            <Route path="/wrong-notes" element={<WrongNotesProbe />} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>
     </StrictMode>,
   );
   return { ...view, client };
+}
+
+function WrongNotesProbe(): JSX.Element {
+  const location = useLocation();
+  return <p>MOCK 오답노트 {location.search}</p>;
 }
 
 beforeEach(() => {
@@ -154,6 +160,30 @@ it('오답이 복습 슬롯보다 많아도 모두 내일 출제된다고 약속
   expect(screen.queryByText(/내일 복습 문제로 다시 만나요/)).toBeNull();
 });
 
+it('틀린 시대마다 그 시대 오답노트로 가는 선택지를 주고 제외 문항 시대는 빼다', async () => {
+  const state = makeSession(true);
+  state.session.score = 2;
+  state.session.validCount = 4;
+  const eras = ['goryeo', 'modern', 'goryeo', 'ancient', 'joseon_early'];
+  state.items = state.items.map((item, index) => ({
+    ...item,
+    era: eras[index] ?? 'goryeo',
+    // 0·1번(고려·현대) 오답, 3번(고대)은 오답이지만 제외, 나머지는 정답
+    isCorrect: index >= 2 && index !== 3,
+    voided: index === 3,
+  }));
+  vi.stubGlobal('fetch', () => Promise.resolve(Response.json(state)));
+  renderScreen();
+
+  const list = await screen.findByRole('list', { name: '시대별 오답 보기' });
+  expect([...list.querySelectorAll('a')].map((link) => link.textContent)).toEqual([
+    '고려 오답 보기',
+    '현대 오답 보기',
+  ]);
+  await userEvent.click(screen.getByRole('link', { name: '현대 오답 보기' }));
+  expect(await screen.findByText('MOCK 오답노트 ?era=modern')).toBeTruthy();
+});
+
 it('모두 맞혀도 다음 날 신규 문항만 출제된다고 약속하지 않는다', async () => {
   const state = makeSession(true);
   state.session.score = 5;
@@ -162,6 +192,7 @@ it('모두 맞혀도 다음 날 신규 문항만 출제된다고 약속하지 �
   renderScreen();
   await screen.findByText(/오늘은 모두 맞혔어요/);
   expect(screen.getByText(/복습 일정과 학습 기록에 맞춰 5문제를 준비해요/)).toBeTruthy();
+  expect(screen.queryByRole('list', { name: '시대별 오답 보기' })).toBeNull();
   expect(screen.queryByText(/내일은 새로운 문제로/)).toBeNull();
 });
 

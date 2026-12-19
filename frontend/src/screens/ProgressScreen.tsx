@@ -1,8 +1,17 @@
 import { useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { trackScreen } from '../analytics/events.ts';
 import { useProgress } from '../api/hooks.ts';
 import { ERA_LABELS, type EraProgress } from '../api/types.ts';
-import { AsyncBoundary, EmptyState, Screen, Section, StatusTag } from '../components/common.tsx';
+import {
+  AsyncBoundary,
+  EmptyState,
+  MIN_TOUCH_SIZE,
+  Screen,
+  Section,
+  StatusTag,
+} from '../components/common.tsx';
+import { wrongNotesPath } from './wrong-notes-path.ts';
 
 /**
  * 학습현황 (02 UX §3, 07 §3).
@@ -155,7 +164,26 @@ function EraRow({ era }: { era: EraProgress }): JSX.Element {
         ) : (
           <>
             <span style={{ fontSize: 15, fontWeight: 700 }}>{era.accuracyPercent}%</span>
-            {era.status === 'weak' && <StatusTag tone="warning">복습 필요</StatusTag>}
+            {era.status === 'weak' && (
+              // 취약 표시에서 바로 그 시대 미복습 오답으로 간다 (IMPROVEMENTS #6).
+              <Link
+                to={wrongNotesPath(era.era)}
+                aria-label={`${label} 복습 필요, 오답노트에서 보기`}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 2,
+                  minHeight: MIN_TOUCH_SIZE,
+                  color: '#8a6100',
+                  textDecoration: 'none',
+                }}
+              >
+                <StatusTag tone="warning">복습 필요</StatusTag>
+                <span aria-hidden="true" style={{ fontSize: 16 }}>
+                  ›
+                </span>
+              </Link>
+            )}
           </>
         )}
       </span>

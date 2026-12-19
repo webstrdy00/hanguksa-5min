@@ -98,7 +98,8 @@ function routeFetch(routes: Record<string, () => Response | Promise<Response>>):
 
 function renderAt(path: string) {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    // 훅이 정한 503 재시도 횟수는 그대로 두고 간격만 없앤다.
+    defaultOptions: { queries: { retry: false, retryDelay: 0 }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
@@ -432,6 +433,42 @@ describe('홈', () => {
       await screen.findByText('MOCK 오답노트');
     },
   );
+
+  it('일정 조회가 실패하면 일정 없음과 구분해 알리고 기록·설정 링크는 남긴다', async () => {
+    let examsFail = true;
+    routeFetch({
+      'GET /v1/exams': () =>
+        examsFail
+          ? Response.json(
+              {
+                code: 'DEPENDENCY_UNAVAILABLE',
+                message: 'MOCK 일시 장애',
+                requestId: 'r',
+                retryable: true,
+              },
+              { status: 503 },
+            )
+          : Response.json(exams),
+      'GET /v1/progress': () => Response.json(progress),
+      'GET /v1/corrections': () => Response.json({ corrections: [] }),
+      'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+    });
+    renderAt('/');
+
+    await screen.findByRole('heading', { name: '시험 일정을 불러오지 못했어요' });
+    expect(screen.queryByText(/다음 공식 일정은 아직 올라오지 않았어요/)).toBeNull();
+    for (const name of ['오답노트', '학습현황', '설정']) {
+      expect(screen.getByRole('link', { name })).toBeTruthy();
+    }
+    // 목표를 확인하지 못했으니 학습 시작·목표 변경 버튼은 없다.
+    expect(screen.queryByRole('button', { name: '오늘 5문제 풀기' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '목표 다시 고르기' })).toBeNull();
+
+    examsFail = false;
+    await userEvent.setup().click(screen.getByRole('button', { name: '다시 시도' }));
+    await screen.findByRole('button', { name: '오늘 5문제 풀기' });
+    expect(screen.queryByText('시험 일정을 불러오지 못했어요')).toBeNull();
+  });
 });
 
 describe('자정을 넘긴 결과 화면', () => {

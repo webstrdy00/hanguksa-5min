@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { trackClick, trackScreen } from '../analytics/events.ts';
 import { useCorrections, useExams, usePracticeStatus, useProgress } from '../api/hooks.ts';
 import { ERA_LABELS } from '../api/types.ts';
+import { ExamsLoadError } from '../components/ExamsLoadError.tsx';
 import { ExtraPracticeCta } from '../components/ExtraPracticeCta.tsx';
 import { practiceAction } from '../components/practice-action.ts';
 import {
@@ -45,6 +46,19 @@ export function HomeScreen(): JSX.Element {
   useEffect(() => {
     trackScreen('home');
   }, []);
+
+  // 일정을 못 불러와도 지난 기록과 설정(데이터 삭제 포함)으로 가는 길은 남긴다.
+  // 목표를 확인할 수 없으니 학습 시작 버튼은 두지 않는다.
+  if (exams.isError) {
+    return (
+      <Screen>
+        <ExamsLoadError error={exams.error} onRetry={() => void exams.refetch()} />
+        <HomeNav />
+        <div style={{ flex: 1 }} />
+        <UnofficialNotice compact />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
@@ -173,13 +187,7 @@ export function HomeScreen(): JSX.Element {
               )}
 
               {/* 목표 회차를 다시 골라야 해도 지난 기록과 설정(데이터 삭제 포함)으로 갈 수 있다. */}
-              <Section>
-                <nav style={{ display: 'flex', gap: 12, marginTop: 24 }}>
-                  <HomeLink to="/wrong-notes" label="오답노트" />
-                  <HomeLink to="/progress" label="학습현황" />
-                  <HomeLink to="/settings" label="설정" />
-                </nav>
-              </Section>
+              <HomeNav />
 
               <div style={{ flex: 1 }} />
               <UnofficialNotice compact />
@@ -223,6 +231,18 @@ export function HomeScreen(): JSX.Element {
         }}
       </AsyncBoundary>
     </Screen>
+  );
+}
+
+function HomeNav(): JSX.Element {
+  return (
+    <Section>
+      <nav style={{ display: 'flex', gap: 12, marginTop: 24 }}>
+        <HomeLink to="/wrong-notes" label="오답노트" />
+        <HomeLink to="/progress" label="학습현황" />
+        <HomeLink to="/settings" label="설정" />
+      </nav>
+    </Section>
   );
 }
 

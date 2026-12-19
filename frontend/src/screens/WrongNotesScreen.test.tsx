@@ -88,19 +88,73 @@ it('시대 필터로 비었을 때는 그 시대 기준으로 안내하고 전�
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  expect(await screen.findByText('틀린 문항이 없어요', {}, LOAD)).toBeTruthy();
+  // 미복습만 비었을 수 있으므로 오답이 없다고 단정하지 않는다.
+  expect(await screen.findByText('미복습 오답이 없어요', {}, LOAD)).toBeTruthy();
 
   await userEvent.click(screen.getByRole('button', { name: '현대' }));
-  expect(await screen.findByText('현대 시대에 틀린 문항이 없어요')).toBeTruthy();
+  expect(await screen.findByText('현대 시대에 미복습 오답이 없어요')).toBeTruthy();
   expect(requested[requested.length - 1]).toContain('era=modern');
 
   await userEvent.click(screen.getByRole('button', { name: '전체 시대 보기' }));
-  expect(await screen.findByText('틀린 문항이 없어요')).toBeTruthy();
+  expect(await screen.findByText('미복습 오답이 없어요')).toBeTruthy();
   expect(screen.getByRole('button', { name: '전체 시대' }).getAttribute('aria-pressed')).toBe(
     'true',
   );
+
+  await userEvent.click(screen.getByRole('button', { name: '전체 오답 보기' }));
+  expect(await screen.findByText('틀린 문항이 없어요')).toBeTruthy();
+  expect(screen.getByRole('tab', { name: '전체' }).getAttribute('aria-selected')).toBe('true');
+  expect(requested[requested.length - 1]).toContain('status=all');
   client.clear();
 }, 15_000);
+
+function renderAtPath(path: string): { requested: URL[]; client: QueryClient } {
+  vi.stubEnv('VITE_API_BASE_URL', 'http://test.local');
+  const requested: URL[] = [];
+  vi.stubGlobal('fetch', (input: string) => {
+    requested.push(new URL(String(input)));
+    return Promise.resolve(Response.json({ items: [], page: 1, limit: 50, total: 0 }));
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <WrongNotesScreen />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return { requested, client };
+}
+
+it('주소의 시대·탭 필터로 바로 연다', async () => {
+  const { requested, client } = renderAtPath('/wrong-notes?era=goryeo&tab=reviewed');
+
+  expect(await screen.findByText('고려 시대에 복습한 문항이 없어요', {}, LOAD)).toBeTruthy();
+  expect(screen.getByRole('button', { name: '고려' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('tab', { name: '복습완료' }).getAttribute('aria-selected')).toBe('true');
+  expect(requested[0]?.searchParams.get('era')).toBe('goryeo');
+  expect(requested[0]?.searchParams.get('status')).toBe('reviewed');
+  client.clear();
+}, 15_000);
+
+it.each([
+  ['모르는 값', '/wrong-notes?era=unknown&tab=bogus'],
+  ['프로토타입 이름', '/wrong-notes?era=toString&tab=constructor'],
+])(
+  '주소의 %s은 무시하고 기본 필터로 연다',
+  async (_, path) => {
+    const { requested, client } = renderAtPath(path);
+
+    expect(await screen.findByText('미복습 오답이 없어요', {}, LOAD)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '전체 시대' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    expect(requested[0]?.searchParams.has('era')).toBe(false);
+    expect(requested[0]?.searchParams.get('status')).toBe('unreviewed');
+    client.clear();
+  },
+  15_000,
+);
 
 it('50개를 넘는 오답은 더 보기로 다음 페이지를 이어 붙인다', async () => {
   vi.stubEnv('VITE_API_BASE_URL', 'http://test.local');
