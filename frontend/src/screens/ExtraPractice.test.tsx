@@ -30,6 +30,7 @@ function makeSession(round: number, completed: boolean, answered = true): Sessio
       practiceRound: round,
       completedAt: completed ? '2026-12-13T10:00:00Z' : null,
       score: completed ? 3 : null,
+      validCount: 5,
       createdAt: '2026-12-13T09:00:00Z',
     },
     items: Array.from({ length: 5 }, (_, index) => ({
@@ -64,6 +65,7 @@ function status(overrides: Partial<PracticeStatus> = {}): PracticeStatus {
     startedRounds: 0,
     completedRounds: 0,
     current: null,
+    daily: { started: true, carriedOver: false, completed: true, answeredCount: 5, validCount: 5 },
     ...overrides,
   };
 }
@@ -334,5 +336,177 @@ describe('홈', () => {
       .click(await screen.findByRole('button', { name: '추가 연습 이어서 풀기' }));
 
     await screen.findByText('MOCK 문항 1-0');
+  });
+
+  function dailyStatus(daily: Partial<PracticeStatus['daily']>): PracticeStatus {
+    return status({
+      dailyCompleted: false,
+      daily: {
+        started: true,
+        carriedOver: false,
+        completed: false,
+        answeredCount: 0,
+        validCount: 5,
+        ...daily,
+      },
+    });
+  }
+
+  it('일부만 푼 오늘 학습은 남은 문제 수로 이어 풀기를 보여준다', async () => {
+    homeRoutes(dailyStatus({ answeredCount: 3 }));
+    renderAt('/');
+
+    const resume = await screen.findByRole('button', { name: '남은 2문제 이어서 풀기' });
+    expect(screen.getByText(/5문제 중 3문제를 풀었어요/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '오늘 5문제 풀기' })).toBeNull();
+    await userEvent.setup().click(resume);
+    await screen.findByText('MOCK 오늘 학습');
+  });
+
+  it('시작만 하고 답하지 않았으면 그대로 오늘 5문제 풀기다', async () => {
+    homeRoutes(dailyStatus({ answeredCount: 0 }));
+    renderAt('/');
+
+    await screen.findByRole('button', { name: '오늘 5문제 풀기' });
+  });
+
+  it('모두 답했지만 완료가 끊긴 오늘 학습은 결과 확인으로 보낸다', async () => {
+    homeRoutes(dailyStatus({ answeredCount: 4, validCount: 4 }));
+    renderAt('/');
+
+    await screen.findByRole('button', { name: '오늘 결과 확인하기' });
+    expect(screen.queryByRole('button', { name: /이어서 풀기/ })).toBeNull();
+  });
+
+  it('자정 유예창의 전날 세션은 어제 학습으로 이어 풀게 한다', async () => {
+    // 전날 추가 연습 기록이 있어도 어제 세션을 마치는 것이 먼저다.
+    homeRoutes({
+      ...dailyStatus({ carriedOver: true, answeredCount: 3 }),
+      dailyCompleted: true,
+    });
+    renderAt('/');
+
+    await screen.findByRole('button', { name: '어제 남은 2문제 이어서 풀기' });
+    expect(screen.getByRole('heading', { name: '어제의 5문제' })).toBeTruthy();
+    expect(screen.getByText(/새벽 1시 전에 마치면 어제 학습으로 기록돼요/)).toBeTruthy();
+    expect(screen.queryByText('오늘 학습 완료')).toBeNull();
+  });
+
+  it.each([
+    ['있음', true, '시험이 끝났거나 일정이 바뀌었어요.'],
+    ['없음', false, /다음 공식 일정은 아직 올라오지 않았어요/],
+  ] as const)(
+    '목표 회차를 다시 골라야 해도(고를 회차 %s) 오답노트·학습현황·설정으로 갈 수 있다',
+    async (_, selectable, message) => {
+      routeFetch({
+        'GET /v1/exams': () =>
+          Response.json({
+            today: '2026-12-13',
+            exams: [
+              {
+                id: 'MOCK-next',
+                type: 'advanced',
+                round: 83,
+                examDate: '2027-05-01',
+                status: 'scheduled',
+                dday: 139,
+                selectable,
+              },
+            ],
+            goal: { targetGrade: 2, needsReselection: true, exam: null },
+          }),
+        'GET /v1/progress': () => Response.json(progress),
+        'GET /v1/corrections': () => Response.json({ corrections: [] }),
+        'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+      });
+      renderAt('/');
+
+      await screen.findByRole('button', { name: '목표 다시 고르기' });
+      expect(screen.getByText(message)).toBeTruthy();
+      for (const name of ['오답노트', '학습현황', '설정']) {
+        expect(screen.getByRole('link', { name })).toBeTruthy();
+      }
+      // 회차를 고르기 전에는 학습 시작 버튼을 두지 않는다(온보딩 P0 유지).
+      expect(screen.queryByRole('button', { name: '오늘 5문제 풀기' })).toBeNull();
+      await userEvent.setup().click(screen.getByRole('link', { name: '오답노트' }));
+      await screen.findByText('MOCK 오답노트');
+    },
+  );
+});
+
+describe('자정을 넘긴 결과 화면', () => {
+  function completeResponse(session: SessionResponse, score: number) {
+    return {
+      session: {
+        id: session.session.id,
+        studyDate: session.session.studyDate,
+        practiceRound: session.session.practiceRound,
+        score,
+        completedAt: '2026-12-13T15:30:00Z',
+      },
+      streak: { days: 4, lastStreakDate: '2026-12-13' },
+      validCount: 5,
+      alreadyCompleted: false,
+    };
+  }
+
+  it('완료 후 오늘 세션 조회가 새 날 세션을 돌려줘도 마친 결과를 계속 보여준다', async () => {
+    const yesterday = makeSession(0, false);
+    let completed = false;
+    routeFetch({
+      // 완료 뒤에는 서버의 "오늘"이 바뀌어 아직 안 푼 새 세션이 온다.
+      'POST /v1/study/today': () =>
+        Response.json(
+          completed
+            ? {
+                ...makeSession(0, false, false),
+                session: {
+                  ...makeSession(0, false).session,
+                  id: 'MOCK-next-day',
+                  studyDate: '2026-12-14',
+                },
+              }
+            : yesterday,
+        ),
+      'GET /v1/study/practice': () =>
+        Response.json(status({ studyDate: '2026-12-14', dailyCompleted: false })),
+      [`POST /v1/sessions/${yesterday.session.id}/complete`]: () => {
+        completed = true;
+        return Response.json(completeResponse(yesterday, 3));
+      },
+    });
+    renderAt('/result');
+
+    await screen.findByText('연속 학습 4일째');
+    // 완료 뒤 재조회가 끝나도 "아직 풀지 않은 문제" 화면으로 바뀌지 않는다.
+    await waitFor(() => expect(completed).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText('오늘의 결과')).toBeTruthy();
+    expect(screen.getByText('3')).toBeTruthy();
+    expect(screen.queryByText('아직 풀지 않은 문제가 있어요')).toBeNull();
+  });
+
+  it('추가 연습 완료 후 현황이 새 날로 바뀌어도 회차 결과를 계속 보여준다', async () => {
+    const round = makeSession(1, false);
+    let completed = false;
+    routeFetch({
+      'GET /v1/study/practice': () =>
+        Response.json(
+          completed
+            ? status({ studyDate: '2026-12-14', dailyCompleted: false })
+            : status({ startedRounds: 1, current: round }),
+        ),
+      [`POST /v1/sessions/${round.session.id}/complete`]: () => {
+        completed = true;
+        return Response.json(completeResponse(round, 3));
+      },
+    });
+    renderAt('/practice/result');
+
+    await screen.findByText('추가 연습 1회 결과');
+    await waitFor(() => expect(completed).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText('추가 연습 1회 결과')).toBeTruthy();
+    expect(screen.queryByText('진행 중인 추가 연습이 없어요')).toBeNull();
   });
 });

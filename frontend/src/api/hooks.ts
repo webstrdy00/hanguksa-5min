@@ -1,5 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type {
+  InfiniteData,
+  UseInfiniteQueryResult,
+  UseMutationResult,
+  UseQueryResult,
+} from '@tanstack/react-query';
 import { ApiError, request } from './client.ts';
 import type { QueryClient } from '@tanstack/react-query';
 import type {
@@ -239,17 +244,31 @@ export function useCompleteSession(
   });
 }
 
+/** 한 번에 받는 오답 수. 서버 상한(50)과 같다. */
+export const WRONG_NOTES_PAGE_SIZE = 50;
+
+/**
+ * 오답노트 목록. 서버가 페이지당 최대 50개를 주므로 "더 보기"로 다음 페이지를 이어 받는다.
+ * 복습 표시 등으로 무효화되면 받은 페이지를 처음부터 다시 받아 목록이 어긋나지 않는다.
+ */
 export function useWrongNotes(
   status: 'all' | 'unreviewed' | 'reviewed',
   era: string | null,
   enabled: boolean,
-): UseQueryResult<WrongNotesResponse, unknown> {
-  const params = new URLSearchParams({ status, limit: '50' });
-  if (era != null) params.set('era', era);
-
-  return useQuery({
+): UseInfiniteQueryResult<InfiniteData<WrongNotesResponse, number>, unknown> {
+  return useInfiniteQuery({
     queryKey: queryKeys.wrongNotes(status, era),
-    queryFn: () => request<WrongNotesResponse>(`/v1/wrong-notes?${params.toString()}`),
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({
+        status,
+        page: String(pageParam),
+        limit: String(WRONG_NOTES_PAGE_SIZE),
+      });
+      if (era != null) params.set('era', era);
+      return request<WrongNotesResponse>(`/v1/wrong-notes?${params.toString()}`);
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.page * last.limit < last.total ? last.page + 1 : undefined),
     retry: shouldRetry,
     enabled,
   });

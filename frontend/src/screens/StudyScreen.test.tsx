@@ -54,6 +54,7 @@ const session: SessionResponse = {
     practiceRound: 0,
     completedAt: null,
     score: null,
+    validCount: 5,
     createdAt: '2026-08-23T00:00:00.000Z',
   },
   items: [makeItem(0), makeItem(1), makeItem(2), makeItem(3), makeItem(4)],
@@ -159,18 +160,88 @@ afterEach(() => {
 });
 
 describe('StudyScreen', () => {
-  it('미답 문항이 하나 남아 있으면 결과가 아니라 다음 문제로 안내한다', async () => {
+  it.each([
+    { answered: [0], first: 1 },
+    { answered: [0, 1], first: 2 },
+    { answered: [0, 1, 2, 3], first: 4 },
+    // 앞 문항을 건너뛰고 뒤 문항부터 답한 경우에도 남은 첫 문항으로 간다.
+    { answered: [1, 2], first: 0 },
+  ])('다시 들어오면 답한 문항 $answered 을 건너뛰고 문항 $first 부터 보여준다', async (c) => {
     mockFetch(() => ({
       ...session,
       items: session.items.map((item, index) =>
-        index === 4 ? item : { ...item, answered: true, selectedIndex: 1, correctIndex: 0 },
+        c.answered.includes(index)
+          ? { ...item, answered: true, selectedIndex: 1, correctIndex: 0, isCorrect: false }
+          : item,
       ),
     }));
     renderScreen();
-    await screen.findByText('문항 0 입니다');
+    expect(await screen.findByText(`문항 ${c.first} 입니다`)).toBeTruthy();
+    // 이미 본 해설이 아니라 풀 문제가 먼저 나온다.
+    expect(screen.queryByText('틀렸어요')).toBeNull();
+    expect(screen.getByRole('button', { name: '답 제출하기' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '결과 보기' })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: '다음 문제' }));
-    expect(await screen.findByText('문항 4 입니다')).toBeTruthy();
+  });
+
+  it.each([
+    ['완료 전', null],
+    ['완료 후', '2026-08-23T00:05:00.000Z'],
+  ])('모두 답한 세션에 다시 들어오면(%s) 결과 화면으로 보낸다', async (_, completedAt) => {
+    mockFetch(() => ({
+      ...session,
+      session: { ...session.session, completedAt },
+      items: session.items.map((item) => ({
+        ...item,
+        answered: true,
+        selectedIndex: 1,
+        correctIndex: 0,
+        isCorrect: false,
+      })),
+    }));
+    renderScreen();
+    expect(await screen.findByText('테스트 결과 화면')).toBeTruthy();
+  });
+
+  it('답안 저장 뒤 같은 세션이 다시 조회돼도 방금 채점한 해설에 머문다', async () => {
+    let answered = false;
+    let refetched = false;
+    vi.stubGlobal('fetch', (input: string) => {
+      if (String(input).includes('/answer')) {
+        answered = true;
+        return Promise.resolve(Response.json(answerResponse));
+      }
+      if (answered) refetched = true;
+      return Promise.resolve(
+        Response.json(
+          answered
+            ? {
+                ...session,
+                items: [
+                  makeItem(0, {
+                    answered: true,
+                    selectedIndex: 1,
+                    correctIndex: 0,
+                    isCorrect: false,
+                    explanation: answerResponse.explanation,
+                  }),
+                  ...session.items.slice(1),
+                ],
+              }
+            : session,
+        ),
+      );
+    });
+    renderScreen();
+    await screen.findByText('문항 0 입니다');
+    await userEvent.click(screen.getAllByRole('radio')[1]!);
+    await userEvent.click(screen.getByRole('button', { name: '답 제출하기' }));
+    await screen.findByText('정답 근거 해설입니다');
+    // 답안 저장 뒤 재조회가 끝나도 자동으로 다음 문항으로 넘어가지 않는다.
+    await waitFor(() => expect(refetched).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText('문항 0 입니다')).toBeTruthy();
+    expect(screen.getByText('정답 근거 해설입니다')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '다음 문제' })).toBeTruthy();
   });
 
   it('마지막 답안 저장 후 세션 재조회가 지연돼도 결과로 이동한다', async () => {
@@ -579,23 +650,19 @@ describe('StudyScreen', () => {
     }
   });
 
-  it('재진입한 해설에서는 서버에 저장된 선택을 표시한다', async () => {
+  it('마지막 문항만 void 로 남아 있으면 제외 안내를 보여 주고 결과로 넘긴다', async () => {
     mockFetch(() => ({
       ...session,
-      items: [
-        makeItem(0, {
-          answered: true,
-          selectedIndex: 3,
-          correctIndex: 0,
-          isCorrect: false,
-          explanation: answerResponse.explanation,
-        }),
-        ...session.items.slice(1),
-      ],
+      items: session.items.map((item, index) =>
+        index === 4
+          ? { ...item, voided: true }
+          : { ...item, answered: true, selectedIndex: 3, correctIndex: 0, isCorrect: false },
+      ),
     }));
     renderScreen();
-    await screen.findByText('내 선택');
-    expect(screen.getAllByRole<HTMLInputElement>('radio')[3]!.checked).toBe(true);
+    await screen.findByText('확인 중인 문항');
+    await userEvent.click(screen.getByRole('button', { name: '다음 문제' }));
+    expect(await screen.findByText('테스트 결과 화면')).toBeTruthy();
   });
 
   it('풀기 전에는 정답과 해설을 보여주지 않는다', async () => {
@@ -786,28 +853,9 @@ describe('StudyScreen first usable question impression', () => {
 
   const unavailable: Array<{ name: string; data: SessionResponse; button: string }> = [
     {
-      name: 'answered-only',
-      data: { ...session, items: session.items.map((item) => ({ ...item, answered: true })) },
-      button: '결과 보기',
-    },
-    {
-      name: 'explanation with later unanswered questions',
-      data: { ...session, items: [makeItem(0, { answered: true }), ...session.items.slice(1)] },
-      button: '다음 문제',
-    },
-    {
       name: 'void with later unanswered questions',
       data: { ...session, items: [makeItem(0, { voided: true }), ...session.items.slice(1)] },
       button: '다음 문제',
-    },
-    {
-      name: 'completed-only',
-      data: {
-        ...session,
-        session: { ...session.session, completedAt: '2026-08-23T00:05:00.000Z' },
-        items: session.items.map((item) => ({ ...item, answered: true })),
-      },
-      button: '결과 보기',
     },
     { name: 'empty', data: { ...session, items: [] }, button: '홈으로' },
     {
@@ -840,7 +888,43 @@ describe('StudyScreen first usable question impression', () => {
     expect(trackImpression).not.toHaveBeenCalled();
   });
 
-  it.each(['voided', 'answered'] as const)(
+  it.each(['answered-only', 'completed-only'] as const)(
+    'does not emit for %s and leaves for the result',
+    async (name) => {
+      renderScreen(
+        false,
+        cachedClient({
+          ...session,
+          session: {
+            ...session.session,
+            completedAt: name === 'completed-only' ? '2026-08-23T00:05:00.000Z' : null,
+          },
+          items: session.items.map((item) => ({ ...item, answered: true })),
+        }),
+      );
+      expect(await screen.findByText('테스트 결과 화면')).toBeTruthy();
+      advanceFrame();
+      advanceFrame();
+      expect(trackImpression).not.toHaveBeenCalled();
+    },
+  );
+
+  it('re-entry after an answered question emits for the first unanswered one', () => {
+    renderScreen(
+      false,
+      cachedClient({
+        ...session,
+        items: [makeItem(0, { answered: true }), ...session.items.slice(1)],
+      }),
+    );
+    expect(screen.getByText('문항 1 입니다')).toBeTruthy();
+    advanceFrame();
+    vi.mocked(performance.now).mockReturnValue(1_500);
+    advanceFrame();
+    expect(trackImpression).toHaveBeenCalledOnce();
+  });
+
+  it.each(['voided'] as const)(
     'waits until leaving the %s question for a usable one',
     async (flag) => {
       renderScreen(

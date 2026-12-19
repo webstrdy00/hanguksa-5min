@@ -56,6 +56,22 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
   }, [isPractice]);
 
   const items = useMemo(() => session.data?.items ?? [], [session.data]);
+
+  // 다시 들어오면 이미 답한 문항을 건너뛰고 첫 미답 문항부터 시작한다. 아직 못 본 void 문항은
+  // 건너뛰지 않고 제외 안내를 보여 준다 (09 §2). 세션을 처음 볼 때만 정하므로,
+  // 방금 채점한 문항은 같은 세션이 다시 조회돼도 해설을 읽기 전에 넘어가지 않는다.
+  const [entry, setEntry] = useState<{ sessionId: string; allAnswered: boolean } | null>(null);
+  if (sessionId != null && entry?.sessionId !== sessionId) {
+    const firstOpen = items.findIndex((item) => !item.answered);
+    setEntry({ sessionId, allAnswered: items.length > 0 && firstOpen === -1 });
+    setCursor(firstOpen === -1 ? 0 : firstOpen);
+  }
+  const entryAllAnswered = entry?.allAnswered === true;
+  useEffect(() => {
+    // 모두 답한 세션에 다시 들어오면 풀 문제가 없다. 결과 화면이 완료를 마무리한다.
+    if (entryAllAnswered) void navigate(resultPath, { replace: true });
+  }, [entryAllAnswered, navigate, resultPath]);
+
   const current: SessionItem | undefined = items[cursor];
   const showExplanation = submitAnswer.data != null || current?.answered === true;
   const needsSessionRefresh =

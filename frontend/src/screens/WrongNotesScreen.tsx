@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMarkReviewed, useWrongNotes } from '../api/hooks.ts';
 import { trackComplete, trackScreen } from '../analytics/events.ts';
@@ -34,6 +34,20 @@ export function WrongNotesScreen(): JSX.Element {
   const [tab, setTab] = useState<Tab>('unreviewed');
   const [era, setEra] = useState<string | null>(null);
   const notes = useWrongNotes(tab, era, true);
+  // 받은 페이지를 한 목록으로 합친다. 페이지 사이에 목록이 바뀌어 겹친 문항은 한 번만 보여 준다.
+  const pages = notes.data?.pages;
+  const merged = useMemo(() => {
+    if (pages == null || pages.length === 0) return undefined;
+    const seen = new Set<string>();
+    const items = pages
+      .flatMap((page) => page.items)
+      .filter((item) => {
+        if (seen.has(item.canonicalQuestionId)) return false;
+        seen.add(item.canonicalQuestionId);
+        return true;
+      });
+    return { items, total: pages[pages.length - 1]?.total ?? items.length };
+  }, [pages]);
 
   useEffect(() => {
     trackScreen('wrong_notes');
@@ -89,7 +103,14 @@ export function WrongNotesScreen(): JSX.Element {
       </Section>
 
       <AsyncBoundary
-        query={notes}
+        query={{
+          data: merged,
+          isPending: notes.isPending,
+          // 더 보기가 실패해도 이미 받은 목록은 그대로 둔다. 오류는 버튼 아래에 보여 준다.
+          isError: notes.isError && !notes.isFetchNextPageError,
+          error: notes.error,
+          refetch: () => void notes.refetch(),
+        }}
         loadingLabel="오답을 불러오고 있어요"
         empty={(data) =>
           data.items.length === 0 && era != null ? (
@@ -128,6 +149,21 @@ export function WrongNotesScreen(): JSX.Element {
                 <WrongNoteCard key={item.canonicalQuestionId} item={item} />
               ))}
             </ul>
+            {notes.hasNextPage && (
+              <div style={{ margin: '4px 0 24px' }}>
+                <ActionButton
+                  variant="secondary"
+                  onClick={() => void notes.fetchNextPage()}
+                  pending={notes.isFetchingNextPage}
+                  pendingLabel="오답을 더 불러오고 있어요"
+                >
+                  더 보기 ({data.items.length}/{data.total})
+                </ActionButton>
+                {notes.isFetchNextPageError && (
+                  <ErrorState error={notes.error} onRetry={() => void notes.fetchNextPage()} />
+                )}
+              </div>
+            )}
           </Section>
         )}
       </AsyncBoundary>

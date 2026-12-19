@@ -21,6 +21,7 @@ function makeSession(completed = false): SessionResponse {
       practiceRound: 0,
       completedAt: completed ? '2026-09-06T10:00:00Z' : null,
       score: completed ? 4 : null,
+      validCount: 5,
       createdAt: '2026-09-06T09:00:00Z',
     },
     items: Array.from({ length: 5 }, (_, index) => ({
@@ -166,7 +167,9 @@ it('모두 맞혀도 다음 날 신규 문항만 출제된다고 약속하지 �
 
 it('일부 문항이 제외되면 유효 문항에 한해서만 모두 정답이라고 안내한다', async () => {
   const state = makeSession(true);
+  // 서버는 void 를 뺀 같은 기준으로 점수와 분모를 함께 내려준다.
   state.session.score = 4;
+  state.session.validCount = 4;
   state.items = state.items.map((item, index) => ({
     ...item,
     voided: index === 0,
@@ -183,11 +186,14 @@ it('일부 문항이 제외되면 유효 문항에 한해서만 모두 정답이
 it('모든 문항이 제외되면 학습 완료를 유지하되 모두 정답이라고 안내하지 않는다', async () => {
   const state = makeSession(true);
   state.session.score = 0;
+  state.session.validCount = 0;
   state.items = state.items.map((item) => ({ ...item, voided: true }));
   vi.stubGlobal('fetch', () => Promise.resolve(Response.json(state)));
   renderScreen();
   await screen.findByText(/오늘 학습을 마쳤어요/);
-  expect(screen.getByText('/ 0')).toBeTruthy();
+  // 0/0 같은 점수 대신 채점 대상이 없다고 알린다.
+  expect(screen.getByText('채점 대상 없음')).toBeTruthy();
+  expect(screen.queryByText('/ 0')).toBeNull();
   expect(screen.getByText(/학습 완료와 연속 학습일은 그대로예요/)).toBeTruthy();
   expect(screen.queryByText(/모두 맞혔어요/)).toBeNull();
 });
@@ -465,6 +471,7 @@ it.each([false, true])(
   async (alreadyCompleted) => {
     const state = makeSession(alreadyCompleted);
     state.session.score = alreadyCompleted ? 0 : null;
+    state.session.validCount = 0;
     state.items = state.items.map((item) => ({ ...item, voided: true, answered: false }));
     const response = makeComplete();
     response.session.score = 0;
@@ -478,7 +485,8 @@ it.each([false, true])(
     });
     renderScreen();
     await screen.findByText('모든 문항이 제외되어 채점 대상 문항이 없어요.');
-    expect(screen.getByText('/ 0')).toBeTruthy();
+    expect(screen.getByText('채점 대상 없음')).toBeTruthy();
+    expect(screen.queryByText('/ 0')).toBeNull();
     expect(screen.queryByText(/모두 맞혔어요/)).toBeNull();
     expect(screen.queryByRole('heading', { name: '내일은 이렇게 준비해요' })).toBeNull();
     expect(screen.queryByRole('button', { name: '이어서 풀기' })).toBeNull();

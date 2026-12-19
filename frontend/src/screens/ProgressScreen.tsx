@@ -87,13 +87,19 @@ export function ProgressScreen(): JSX.Element {
                         fontWeight: 700,
                       }}
                     >
-                      {day.completed ? (day.score ?? 0) : ''}
+                      {/* 모두 제외된 날은 0점이 아니라 채점 대상이 없다. 완료 표시만 남긴다. */}
+                      {day.completed ? (day.validCount > 0 ? (day.score ?? 0) : '✓') : ''}
                     </div>
                     <span aria-hidden="true" style={{ fontSize: 12, color: '#6b7684' }}>
                       {day.studyDate.slice(8)}일
                     </span>
                     <span className="sr-only">
-                      {day.studyDate} {day.completed ? `완료, ${day.score ?? 0}점` : '학습 없음'}
+                      {day.studyDate}{' '}
+                      {!day.completed
+                        ? '학습 없음'
+                        : day.validCount > 0
+                          ? `완료, ${day.validCount}문제 중 ${day.score ?? 0}개 맞힘`
+                          : '완료, 채점 대상 없음'}
                     </span>
                   </li>
                 ))}

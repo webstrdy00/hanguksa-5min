@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -7,6 +7,7 @@ import {
   useStudySession,
   type StudyKind,
 } from '../api/hooks.ts';
+import type { SessionResponse } from '../api/types.ts';
 import {
   reportDailyStudyCompletion,
   reportExtraPracticeCompletion,
@@ -43,19 +44,31 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
   const client = useQueryClient();
   const isPractice = kind === 'practice';
   const session = useStudySession(kind);
-  const sessionId = session.data?.session.id;
-  const complete = useCompleteSession(sessionId, kind);
+  const fresh = session.data;
+  // 자정이 지나면 서버의 "오늘"이 바뀌어 같은 조회가 새 날 세션(또는 빈 추가 연습)을
+  // 돌려줄 수 있다 (09 §1). 이미 마친 세션의 결과를 보고 있었다면 그 결과를 계속 보여 준다.
+  // 재조회가 완료 직후 바로 돌아와도 놓치지 않게 효과가 아니라 렌더 중에 고정한다.
+  const [shown, setShown] = useState<SessionResponse | null>(null);
+  const complete = useCompleteSession((shown ?? fresh)?.session.id, kind);
+  const showingPinned =
+    shown != null &&
+    fresh !== undefined &&
+    fresh?.session.id !== shown.session.id &&
+    (shown.session.completedAt != null || complete.data?.session.id === shown.session.id);
+  if (fresh !== undefined && !showingPinned && fresh !== shown) setShown(fresh);
+  const view = showingPinned ? shown : fresh;
+  const sessionId = view?.session.id;
   const requested = useRef<string | null>(null);
   // 추가 연습 버튼이 없을 때는 "홈으로"가 주 행동이다. 버튼과 같은 쿼리를 공유한다.
-  const practice = usePracticeStatus(session.data?.session.completedAt != null);
+  const practice = usePracticeStatus(view?.session.completedAt != null);
   const practiceAvailable = practiceAction(practice.data).type !== 'none';
 
   useEffect(() => {
     trackScreen(isPractice ? 'extra_practice_result' : 'result');
   }, [isPractice]);
 
-  const alreadyCompleted = session.data?.session.completedAt != null;
-  const allAnswered = session.data?.items.every((item) => item.voided || item.answered) === true;
+  const alreadyCompleted = view?.session.completedAt != null;
+  const allAnswered = view?.items.every((item) => item.voided || item.answered) === true;
 
   useEffect(() => {
     const data = session.data;
@@ -65,7 +78,7 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
         sessionId: data.session.id,
         round: data.session.practiceRound,
         score: data.session.score,
-        validCount: data.items.filter((item) => !item.voided).length,
+        validCount: data.session.validCount,
       });
       return;
     }
@@ -74,7 +87,7 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
     reportDailyStudyCompletion(client, {
       sessionId: data.session.id,
       score: data.session.score,
-      validCount: data.items.filter((item) => !item.voided).length,
+      validCount: data.session.validCount,
     });
   }, [client, isPractice, session.data, session.dataUpdatedAt]);
 
@@ -111,7 +124,17 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
 
   return (
     <Screen>
-      <AsyncBoundary query={session} loadingLabel="결과를 정리하고 있어요">
+      <AsyncBoundary
+        query={{
+          data: view,
+          isPending: session.isPending,
+          // 고정해 둔 결과는 새 날 세션 조회가 실패해도 그대로 보여 준다.
+          isError: session.isError && !showingPinned,
+          error: session.error,
+          refetch: () => void session.refetch(),
+        }}
+        loadingLabel="결과를 정리하고 있어요"
+      >
         {(data) => {
           if (data == null) {
             return (
@@ -130,9 +153,12 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
             complete.data?.session.id === data.session.id ? complete.data : undefined;
           const isCompleted = completed != null || data.session.completedAt != null;
           const remaining = data.items.filter((item) => !item.voided && !item.answered).length;
-          const score = completed?.session.score ?? data.session.score;
-          const validCount =
-            completed?.validCount ?? data.items.filter((item) => !item.voided).length;
+          // 점수와 분모는 서버가 같은 시점에 센 한 쌍만 쓴다. 서로 다른 응답에서 섞지 않는다.
+          const scored =
+            completed != null
+              ? { score: completed.session.score, validCount: completed.validCount }
+              : { score: data.session.score, validCount: data.session.validCount };
+          const { score, validCount } = scored;
           // 추가 연습은 streak 를 바꾸지 않는다. 완료 응답에 든 값도 표시하지 않는다.
           const streakDays = isPractice ? undefined : completed?.streak.days;
 
@@ -191,13 +217,18 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
                   >
                     {isPractice ? `추가 연습 ${data.session.practiceRound}회 결과` : '오늘의 결과'}
                   </h1>
-                  <p style={{ fontSize: 40, fontWeight: 800, margin: 0, lineHeight: 1.1 }}>
-                    {score}
-                    <span style={{ fontSize: 22, color: '#6b7684' }}> / {validCount}</span>
-                  </p>
-                  {validCount === 0 && (
+                  {validCount > 0 ? (
+                    <p style={{ fontSize: 40, fontWeight: 800, margin: 0, lineHeight: 1.1 }}>
+                      {score}
+                      <span style={{ fontSize: 22, color: '#6b7684' }}> / {validCount}</span>
+                    </p>
+                  ) : (
+                    // 모두 제외된 경우 0/0 같은 점수를 보여 주지 않는다.
                     <>
-                      <p>{isPractice ? '추가 연습을 마쳤어요.' : '오늘 학습을 마쳤어요.'}</p>
+                      <p style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>채점 대상 없음</p>
+                      <p style={{ margin: '12px 0 0' }}>
+                        {isPractice ? '추가 연습을 마쳤어요.' : '오늘 학습을 마쳤어요.'}
+                      </p>
                       <p style={{ marginTop: 12, color: '#6b7684', fontSize: 15 }}>
                         모든 문항이 제외되어 채점 대상 문항이 없어요.
                       </p>

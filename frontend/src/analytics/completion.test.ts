@@ -21,6 +21,7 @@ function selectSession(sessionId = 'MOCK-session') {
       practiceRound: 0,
       completedAt: '2026-10-05T01:00:00Z',
       score: 4,
+      validCount: 5,
       createdAt: '2026-10-05T00:00:00Z',
     },
     items: [],

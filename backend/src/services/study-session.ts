@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { questionRevisions, questions } from '../db/schema/content.ts';
 import { users } from '../db/schema/identity.ts';
@@ -12,7 +12,14 @@ import {
 } from '../db/schema/learning.ts';
 import { withLiveJournalSubject } from '../deletion-journal/runtime.ts';
 import { AppError } from '../http/errors.ts';
-import { assertStudyDate, canCompleteSessionAt, toStudyDate, type StudyDate } from '../lib/kst.ts';
+import {
+  addDays,
+  assertStudyDate,
+  canCompleteSessionAt,
+  isWithinGraceWindow,
+  toStudyDate,
+  type StudyDate,
+} from '../lib/kst.ts';
 import {
   SESSION_SIZE,
   selectDailySet,
@@ -58,7 +65,13 @@ export interface SessionView {
     /** 0 = 오늘 학습, 1 이상 = 추가 연습 회차 */
     practiceRound: number;
     completedAt: string | null;
+    /**
+     * 완료 전에는 null. 유효 문항(voided 제외) 중 맞힌 수를 조회 시점에 다시 센다.
+     * 완료 뒤 문항이 void 되어도 validCount 와 같은 기준이라 5/4 같은 표시가 생기지 않는다 (09 §2).
+     */
     score: number | null;
+    /** voided 를 제외한 채점 대상 문항 수. score 의 분모다. */
+    validCount: number;
     createdAt: string;
   };
   items: SessionItemView[];
@@ -106,13 +119,18 @@ async function loadSessionView(sessionId: string): Promise<SessionView> {
     .where(eq(studySessionItems.sessionId, sessionId))
     .orderBy(studySessionItems.slotIndex);
 
+  // study_sessions.score 는 완료 시점 기록으로만 남긴다. 표시 점수는 countProgress 와 같은 기준이다.
+  const valid = rows.filter((row) => row.status !== 'voided');
+
   return {
     session: {
       id: session.id,
       studyDate: assertStudyDate(session.studyDate),
       practiceRound: session.practiceRound,
       completedAt: session.completedAt?.toISOString() ?? null,
-      score: session.score,
+      score:
+        session.completedAt == null ? null : valid.filter((row) => row.isCorrect === true).length,
+      validCount: valid.length,
       createdAt: session.createdAt.toISOString(),
     },
     items: rows.map((row) => {
@@ -281,6 +299,11 @@ async function createSession(params: {
  * practice_round 0 행이 하루 한 오늘 학습이다. 추가 연습 회차와 섞이지 않는다.
  */
 export async function startTodaySession(userId: string, now: Date): Promise<SessionView> {
+  // 09 §1: 00:00~01:00 KST 에는 전날 시작한 세션을 아직 마칠 수 있다.
+  // 그 세션이 남아 있으면 새 날 세션을 만들지 않고 이어서 풀게 한다. 마치면 오늘 세션이 열린다.
+  const carried = await findCarriedOverSessionId(userId, now, 'daily');
+  if (carried != null) return await loadSessionView(carried);
+
   const studyDate = toStudyDate(now);
 
   const existing = await findSessionId(userId, studyDate, 0);
@@ -316,12 +339,95 @@ export interface PracticeStatus {
   completedRounds: number;
   /** 오늘 가장 최근 추가 연습. 아직 없으면 null */
   current: SessionView | null;
+  /** 홈이 세션을 만들지 않고 "시작 / 이어 풀기 / 결과 보기"를 고를 수 있게 주는 오늘 학습 진행 */
+  daily: DailyProgress;
+}
+
+/**
+ * POST /v1/study/today 가 돌려줄 오늘 학습의 진행 상태. 조회만 하고 세션을 만들지 않는다.
+ * 유예창에 전날 미완료 세션이 있으면 그 세션이고 carriedOver 가 true 다.
+ */
+export interface DailyProgress {
+  started: boolean;
+  carriedOver: boolean;
+  completed: boolean;
+  /** 유효 문항 중 답한 수 */
+  answeredCount: number;
+  /** voided 를 제외한 문항 수. 아직 시작하지 않았으면 0 */
+  validCount: number;
+}
+
+async function loadDailyProgress(userId: string, now: Date): Promise<DailyProgress> {
+  const carried = await findCarriedOverSessionId(userId, now, 'daily');
+  const sessionId = carried ?? (await findSessionId(userId, toStudyDate(now), 0));
+  if (sessionId == null) {
+    return {
+      started: false,
+      carriedOver: false,
+      completed: false,
+      answeredCount: 0,
+      validCount: 0,
+    };
+  }
+
+  const [[session], progress] = await Promise.all([
+    db
+      .select({ completedAt: studySessions.completedAt })
+      .from(studySessions)
+      .where(eq(studySessions.id, sessionId))
+      .limit(1),
+    countProgress(sessionId),
+  ]);
+  return {
+    started: true,
+    carriedOver: carried != null,
+    completed: session?.completedAt != null,
+    answeredCount: progress.answeredValid,
+    validCount: progress.valid,
+  };
 }
 
 interface RoundRow {
   id: string;
   practiceRound: number;
   completedAt: Date | null;
+}
+
+/**
+ * 유예창(00:00~01:00 KST)에 아직 마칠 수 있는 전날 미완료 세션.
+ *
+ * daily 는 전날 오늘 학습, practice 는 전날의 진행 중 추가 연습 회차를 찾는다.
+ * 유예창 밖이거나 이미 마쳤으면 null 이다. 판단 기준은 서버 시각뿐이다.
+ */
+async function findCarriedOverSessionId(
+  userId: string,
+  now: Date,
+  kind: 'daily' | 'practice',
+): Promise<string | null> {
+  if (!isWithinGraceWindow(now)) return null;
+  const yesterday = addDays(toStudyDate(now), -1);
+
+  const [row] = await db
+    .select({ id: studySessions.id })
+    .from(studySessions)
+    .where(
+      and(
+        eq(studySessions.userId, userId),
+        eq(studySessions.studyDate, yesterday),
+        kind === 'daily' ? eq(studySessions.practiceRound, 0) : gt(studySessions.practiceRound, 0),
+        isNull(studySessions.completedAt),
+      ),
+    )
+    .orderBy(desc(studySessions.practiceRound))
+    .limit(1);
+  return row?.id ?? null;
+}
+
+/** 추가 연습 현황의 기준 날짜. 유예창에 전날 회차가 진행 중이면 그 날짜를 계속 쓴다. */
+async function practiceStudyDate(userId: string, now: Date): Promise<StudyDate> {
+  const today = toStudyDate(now);
+  const carried = await findCarriedOverSessionId(userId, now, 'practice');
+  return carried == null ? today : addDays(today, -1);
 }
 
 async function loadTodayRounds(userId: string, studyDate: StudyDate): Promise<RoundRow[]> {
@@ -336,7 +442,12 @@ async function loadTodayRounds(userId: string, studyDate: StudyDate): Promise<Ro
     .orderBy(asc(studySessions.practiceRound));
 }
 
-async function toPracticeStatus(studyDate: StudyDate, rows: RoundRow[]): Promise<PracticeStatus> {
+async function toPracticeStatus(
+  userId: string,
+  now: Date,
+  studyDate: StudyDate,
+  rows: RoundRow[],
+): Promise<PracticeStatus> {
   const practice = rows.filter((row) => row.practiceRound > 0);
   const latest = practice.at(-1);
 
@@ -347,13 +458,14 @@ async function toPracticeStatus(studyDate: StudyDate, rows: RoundRow[]): Promise
     startedRounds: practice.length,
     completedRounds: practice.filter((row) => row.completedAt != null).length,
     current: latest == null ? null : await loadSessionView(latest.id),
+    daily: await loadDailyProgress(userId, now),
   };
 }
 
 /** 오늘의 추가 연습 현황. 조회만 하고 세션을 만들지 않는다. */
 export async function getPracticeStatus(userId: string, now: Date): Promise<PracticeStatus> {
-  const studyDate = toStudyDate(now);
-  return await toPracticeStatus(studyDate, await loadTodayRounds(userId, studyDate));
+  const studyDate = await practiceStudyDate(userId, now);
+  return await toPracticeStatus(userId, now, studyDate, await loadTodayRounds(userId, studyDate));
 }
 
 /**
@@ -364,7 +476,8 @@ export async function getPracticeStatus(userId: string, now: Date): Promise<Prac
  * - 하루 MAX_PRACTICE_ROUNDS 회까지. 오늘 이미 나온 문항은 다시 내지 않는다.
  */
 export async function startPracticeRound(userId: string, now: Date): Promise<PracticeStatus> {
-  const studyDate = toStudyDate(now);
+  // 유예창의 전날 진행 중 회차는 아래 "진행 중이면 그대로 돌려준다" 분기로 이어진다.
+  const studyDate = await practiceStudyDate(userId, now);
   const rows = await loadTodayRounds(userId, studyDate);
 
   const daily = rows.find((row) => row.practiceRound === 0);
@@ -377,7 +490,7 @@ export async function startPracticeRound(userId: string, now: Date): Promise<Pra
 
   const latest = rows.at(-1) ?? daily;
   if (latest.practiceRound > 0 && latest.completedAt == null) {
-    return await toPracticeStatus(studyDate, rows);
+    return await toPracticeStatus(userId, now, studyDate, rows);
   }
 
   if (latest.practiceRound >= MAX_PRACTICE_ROUNDS) {
@@ -419,7 +532,7 @@ export async function startPracticeRound(userId: string, now: Date): Promise<Pra
     selection,
   });
 
-  return await toPracticeStatus(studyDate, await loadTodayRounds(userId, studyDate));
+  return await toPracticeStatus(userId, now, studyDate, await loadTodayRounds(userId, studyDate));
 }
 
 export interface AnswerResult {
@@ -757,20 +870,22 @@ export async function completeSession(
       const studyDate = assertStudyDate(session.studyDate);
 
       if (session.completedAt != null) {
-        // 재요청은 오류가 아니다. 같은 결과를 그대로 돌려준다.
+        // 재요청은 오류가 아니다. 완료 기록은 그대로 두고, 점수와 분모는 지금의 유효 문항으로
+        // 함께 다시 센다. 완료 뒤 void 가 생겨도 세션 조회·최근 기록과 같은 값이 된다.
+        const progress = await countProgress(sessionId, tx);
         return {
           session: {
             id: session.id,
             studyDate,
             practiceRound: session.practiceRound,
-            score: session.score ?? 0,
+            score: progress.correctValid,
             completedAt: session.completedAt.toISOString(),
           },
           streak: {
             days: profile.streakDays,
             lastStreakDate: assertStudyDate(profile.lastStreakDate ?? studyDate),
           },
-          validCount: (await countProgress(sessionId, tx)).valid,
+          validCount: progress.valid,
           alreadyCompleted: true,
         };
       }

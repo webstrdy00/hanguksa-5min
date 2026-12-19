@@ -69,7 +69,10 @@ export interface SessionResponse {
     /** 0 = 오늘 학습, 1 이상 = 추가 연습 회차 */
     practiceRound: number;
     completedAt: string | null;
+    /** 완료 전에는 null. 서버가 validCount 와 같은 기준(void 제외)으로 센다. */
     score: number | null;
+    /** 채점 대상 문항 수. score 의 분모다. */
+    validCount: number;
     createdAt: string;
   };
   items: SessionItem[];
@@ -86,6 +89,17 @@ export interface PracticeStatus {
   completedRounds: number;
   /** 오늘 가장 최근 추가 연습. 아직 없으면 null */
   current: SessionResponse | null;
+  /** 오늘 학습 진행. 홈이 세션을 만들지 않고 시작/이어 풀기/결과 보기를 고른다. */
+  daily: DailyProgress;
+}
+
+/** 서버가 POST /v1/study/today 로 돌려줄 세션의 진행. 자정 유예창의 전날 세션이면 carriedOver */
+export interface DailyProgress {
+  started: boolean;
+  carriedOver: boolean;
+  completed: boolean;
+  answeredCount: number;
+  validCount: number;
 }
 
 export interface AnswerResponse {
@@ -174,6 +188,8 @@ export interface ProgressResponse {
     completed: boolean;
     score: number | null;
     answeredCount: number;
+    /** 채점 대상 문항 수. score 의 분모다. */
+    validCount: number;
   }[];
 }
 
