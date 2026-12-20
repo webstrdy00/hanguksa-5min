@@ -83,7 +83,9 @@ export async function registerSecurity(app: AppInstance): Promise<void> {
     },
     // 인증은 Authorization: Bearer(메모리 보관) 를 쓴다. 쿠키를 쓰지 않으므로 credentials 를 켜지 않는다.
     credentials: false,
-    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    // 앱이 쓰는 메서드를 빠짐없이 둔다. 빠지면 사전 요청에서 막혀 서버에 닿지 않는다
+    // (PUT: 알림 동의 기록 /v1/notifications/consent).
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
     maxAge: 600,
   });
