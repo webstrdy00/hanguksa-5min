@@ -53,6 +53,24 @@ it('목표를 고른 적이 없으면 아직 목표가 없다고 보여준다', 
   client.clear();
 }, 15_000);
 
+it.each([
+  ['', false],
+  ['hanguksa5min-MOCK-daily', true],
+])(
+  '템플릿 코드 "%s"이면 알림 영역 표시 여부가 %s 다',
+  async (code, shown) => {
+    vi.stubEnv('VITE_NOTIFICATION_TEMPLATE_CODE', code);
+    const client = renderWithGoal({ targetGrade: 2, exam: null, needsReselection: false });
+
+    expect(await screen.findByText('심화 2급 목표', undefined, { timeout: 5_000 })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: '알림' }) != null).toBe(shown);
+    // 알림을 열지 않은 번들에서 토스 안인데도 "토스 앱에서 열면"이라고 안내하지 않는다.
+    expect(screen.queryByText(/토스 앱에서 열면/)).toBeNull();
+    client.clear();
+  },
+  15_000,
+);
+
 it('시험 당일에는 D-0 대신 오늘 시험으로 표시한다', async () => {
   const client = renderWithGoal({
     targetGrade: 2,

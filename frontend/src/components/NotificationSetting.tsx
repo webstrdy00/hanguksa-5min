@@ -108,12 +108,15 @@ export function NotificationSetting(): JSX.Element {
 
       {error != null && <ErrorState error={error} onRetry={() => void load()} />}
 
-      {!available ? (
-        <p style={noteStyle}>
-          지금 환경에서는 알림을 켤 수 없어요. 토스 앱에서 열면 설정할 수 있어요.
-        </p>
-      ) : agreed ? (
+      {/* 동의한 사람에게는 환경과 상관없이 끄는 경로를 안내한다. "켜 수 없어요"와 섞이지 않게 한다. */}
+      {agreed ? (
         <p style={noteStyle}>알림은 {NOTIFICATION_OFF_GUIDE}</p>
+      ) : !available ? (
+        // 알림을 연 번들에서만 이 화면이 보이므로, 여기는 동의 화면을 지원하지 않는 토스 앱 버전이다.
+        <p style={noteStyle}>
+          지금 토스 앱 버전에서는 알림을 켜 수 없어요. 토스 앱을 최신 버전으로 업데이트하면 켜 수
+          있어요.
+        </p>
       ) : (
         <ActionButton
           onClick={() => void enable()}

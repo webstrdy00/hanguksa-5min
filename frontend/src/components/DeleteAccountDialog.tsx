@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { ApiError, request, setAccessToken } from '../api/client.ts';
-import { fetchConsent, NOTIFICATION_OFF_GUIDE } from '../notifications/consent.ts';
+import {
+  fetchConsent,
+  NOTIFICATION_OFF_GUIDE,
+  notificationsLaunched,
+} from '../notifications/consent.ts';
 import { colors } from '../theme.ts';
 import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './common.tsx';
 
@@ -13,7 +17,7 @@ import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './c
  *
  * 학습 알림 (AGENTS §9 #23): 동의와 발송은 토스가 관리하고 앱에는 철회 API 가 없다.
  * 탈퇴해도 알림은 계속 오므로, 동의 기록이 있거나 확인할 수 없으면 끄는 경로를
- * 탈퇴 전과 접수 화면에서 안내한다. 접수 후에도 미니앱이 열려 있어 더보기에서 바로 끌 수 있다.
+ * 탈퇴 전과 접수 화면에서 안내한다. 알림을 연 적 없는 번들(템플릿 코드 없음)에서는 안내하지 않는다. 접수 후에도 미니앱이 열려 있어 더보기에서 바로 끌 수 있다.
  * 동의 기록은 삭제 요청 전에 읽는다. 요청 후에는 토큰이 없다.
  *
  * 다크패턴은 쓰지 않는다. 닫기가 기본이고 삭제 버튼을 숨기거나 미루지 않는다 (02 UX §5).
@@ -37,9 +41,12 @@ export function DeleteAccountDialog({
   const [error, setError] = useState<unknown>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   // true: 동의 기록 있음 / false: 없음 / null: 아직 모름·조회 실패 (안내를 보여 준다)
-  const [notificationAgreed, setNotificationAgreed] = useState<boolean | null>(null);
+  const [notificationAgreed, setNotificationAgreed] = useState<boolean | null>(() =>
+    notificationsLaunched() ? null : false,
+  );
 
   useEffect(() => {
+    if (!notificationsLaunched()) return;
     let active = true;
     fetchConsent()
       .then((consent) => {

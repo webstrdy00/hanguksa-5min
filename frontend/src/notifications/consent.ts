@@ -44,11 +44,21 @@ export const NOTIFICATION_OFF_IN_TOSS = '토스 앱 → 전체 → 설정 → �
 export const NOTIFICATION_OFF_GUIDE = `${NOTIFICATION_OFF_IN_APP}에서 끌 수 있어요. ${NOTIFICATION_OFF_IN_TOSS}에서도 돼요.`;
 
 /** 콘솔에 등록한 스마트발송 템플릿 코드. 미등록 상태면 비어 있다. */
-const TEMPLATE_CODE = import.meta.env.VITE_NOTIFICATION_TEMPLATE_CODE ?? '';
+function templateCode(): string {
+  return import.meta.env.VITE_NOTIFICATION_TEMPLATE_CODE ?? '';
+}
+
+/**
+ * 학습 알림을 연 번들인지. 콘솔 승인 전(템플릿 코드 없음)에는 알림이 없는 것이다.
+ * 이때는 설정의 알림 영역과 탈퇴 알림 안내를 보여 주지 않는다.
+ */
+export function notificationsLaunched(): boolean {
+  return templateCode().length > 0;
+}
 
 /** 이 환경에서 알림 동의를 띄울 수 있는지. */
 export function canRequestAgreement(): boolean {
-  if (TEMPLATE_CODE.length === 0) return false;
+  if (!notificationsLaunched()) return false;
   try {
     return Notification.requestAgreement.isSupported();
   } catch {
@@ -95,7 +105,7 @@ export function requestNotificationAgreement(): Promise<ConsentResult> {
     };
 
     cleanup = Notification.requestAgreement({
-      options: { templateCode: TEMPLATE_CODE },
+      options: { templateCode: templateCode() },
       onEvent: (event) => {
         finish(() => resolve(event.type));
       },

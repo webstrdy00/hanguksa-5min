@@ -38,6 +38,7 @@ async function deleteAccount(): Promise<void> {
 
 beforeEach(() => {
   vi.stubEnv('VITE_API_BASE_URL', 'http://test.local');
+  vi.stubEnv('VITE_NOTIFICATION_TEMPLATE_CODE', 'hanguksa5min-MOCK-daily');
   setAccessToken('MOCK-access-token');
 });
 
@@ -74,6 +75,23 @@ it('알림에 동의한 적이 없으면 알림 안내를 띄우지 않는다', 
   await vi.waitFor(() => expect(screen.queryByText(BEFORE_NOTE)).toBeNull());
   await deleteAccount();
 
+  expect(screen.queryByRole('region', { name: GUIDE_TITLE })).toBeNull();
+});
+
+it('알림을 연 적 없는 번들이면 동의 기록을 묻지 않고 알림 안내도 띄우지 않는다', async () => {
+  vi.stubEnv('VITE_NOTIFICATION_TEMPLATE_CODE', '');
+  let consentCalls = 0;
+  stubServer(() => {
+    consentCalls++;
+    return Response.json(consent(true));
+  });
+  render(<DeleteAccountDialog onClose={() => undefined} onDone={() => undefined} />);
+
+  expect(screen.queryByText(BEFORE_NOTE)).toBeNull();
+  await deleteAccount();
+
+  expect(consentCalls).toBe(0);
+  expect(deletes).toBe(1);
   expect(screen.queryByRole('region', { name: GUIDE_TITLE })).toBeNull();
 });
 
