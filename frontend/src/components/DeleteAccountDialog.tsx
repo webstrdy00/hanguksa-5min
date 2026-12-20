@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ApiError, request, setAccessToken } from '../api/client.ts';
+import { fetchConsent, NOTIFICATION_OFF_GUIDE } from '../notifications/consent.ts';
 import { colors } from '../theme.ts';
 import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './common.tsx';
 
@@ -9,6 +10,11 @@ import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './c
  * - 되돌릴 수 없는 작업이라 확인 문구를 직접 입력받는다.
  * - "삭제됐다"고 화면에서만 알리지 않는다. 서버가 만든 job 상태를 보여준다.
  * - 삭제 후에는 토큰을 즉시 버려 이후 요청이 나가지 않게 한다.
+ *
+ * 학습 알림 (AGENTS §9 #23): 동의와 발송은 토스가 관리하고 앱에는 철회 API 가 없다.
+ * 탈퇴해도 알림은 계속 오므로, 동의 기록이 있거나 확인할 수 없으면 끄는 경로를
+ * 탈퇴 전과 접수 화면에서 안내한다. 접수 후에도 미니앱이 열려 있어 더보기에서 바로 끌 수 있다.
+ * 동의 기록은 삭제 요청 전에 읽는다. 요청 후에는 토큰이 없다.
  *
  * 다크패턴은 쓰지 않는다. 닫기가 기본이고 삭제 버튼을 숨기거나 미루지 않는다 (02 UX §5).
  *
@@ -30,6 +36,24 @@ export function DeleteAccountDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [jobId, setJobId] = useState<string | null>(null);
+  // true: 동의 기록 있음 / false: 없음 / null: 아직 모름·조회 실패 (안내를 보여 준다)
+  const [notificationAgreed, setNotificationAgreed] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchConsent()
+      .then((consent) => {
+        if (active) setNotificationAgreed(consent.functionalAgreed);
+      })
+      .catch(() => {
+        // 확인하지 못하면 안내를 남긴다. 삭제 자체는 막지 않는다.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const showNotificationGuide = notificationAgreed !== false;
 
   const submit = async (): Promise<void> => {
     setPending(true);
@@ -69,7 +93,7 @@ export function DeleteAccountDialog({
               margin: '0 0 16px',
             }}
           >
-            학습 기록과 알림 설정은 순차적으로 지워져요.
+            학습 기록과 앱에 저장된 알림 동의 기록은 순차적으로 지워져요.
             <br />
             백업에 남은 사본은 보관 주기가 끝나면 함께 사라져요.
           </p>
@@ -86,6 +110,24 @@ export function DeleteAccountDialog({
           >
             처리 번호 · {jobId}
           </p>
+          {showNotificationGuide && (
+            <section
+              aria-labelledby="delete-notification-guide"
+              style={{
+                margin: '0 0 20px',
+                padding: 14,
+                borderRadius: 12,
+                border: `1px solid ${colors.border}`,
+              }}
+            >
+              <h3 id="delete-notification-guide" style={{ fontSize: 15, margin: '0 0 6px' }}>
+                학습 알림은 따로 꺼 주세요
+              </h3>
+              <p style={{ margin: 0, fontSize: 15, lineHeight: 1.6, color: colors.textSecondary }}>
+                학습 알림을 받고 있었다면 탈퇴해도 알림이 계속 와요. 지금 {NOTIFICATION_OFF_GUIDE}
+              </p>
+            </section>
+          )}
           <ActionButton onClick={onDone}>확인</ActionButton>
         </>
       ) : (
@@ -101,7 +143,9 @@ export function DeleteAccountDialog({
             }}
           >
             <li>학습 기록, 오답노트, 연속 학습일이 모두 사라져요.</li>
-            <li>알림 발송 대상에서도 제외돼요.</li>
+            {showNotificationGuide && (
+              <li>학습 알림은 탈퇴해도 꺼지지 않아요. 접수 후 안내하는 곳에서 따로 꺼 주세요.</li>
+            )}
             <li>되돌릴 수 없어요.</li>
           </ul>
 

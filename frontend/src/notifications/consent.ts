@@ -31,6 +31,18 @@ export interface ConsentState {
   pushTargetStatus: string;
 }
 
+/**
+ * 발송 방식 (AGENTS §9 #23): 콘솔 '토스에게 발송 요청하기' 정기 발송.
+ * 발송 대상과 동의는 토스가 관리하고, 동의를 철회하는 SDK·서버 API 는 없다.
+ * 그래서 앱은 알림을 끌 수 없고 끄는 곳을 안내한다. 경로는 두 곳이다 (공식 문서).
+ * - 미니앱 네비게이션 바 더보기 → 설정 (네비게이션 바 '미니앱 알림 ON/OFF')
+ * - 토스 앱 → 전체 탭 → 설정 → 알림 → 서비스별 알림 (푸시알림 가이드)
+ * 더 가까운 미니앱 경로를 먼저 쓴다. 더보기 안의 정확한 메뉴 이름은 실기기에서 확인한다.
+ */
+export const NOTIFICATION_OFF_IN_APP = '화면 오른쪽 위 더보기(⋯) → 설정';
+export const NOTIFICATION_OFF_IN_TOSS = '토스 앱 → 전체 → 설정 → 알림 → 서비스별 알림';
+export const NOTIFICATION_OFF_GUIDE = `${NOTIFICATION_OFF_IN_APP}에서 끌 수 있어요. ${NOTIFICATION_OFF_IN_TOSS}에서도 돼요.`;
+
 /** 콘솔에 등록한 스마트발송 템플릿 코드. 미등록 상태면 비어 있다. */
 const TEMPLATE_CODE = import.meta.env.VITE_NOTIFICATION_TEMPLATE_CODE ?? '';
 

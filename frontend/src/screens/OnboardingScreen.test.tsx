@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import App from '../App.tsx';
 import type { ExamsResponse } from '../api/types.ts';
+import { captureEntrySource } from '../notifications/entry-source.ts';
 
 vi.mock('../auth/context.ts', () => ({
   useAuth: () => ({ status: 'authenticated' }),
@@ -28,6 +29,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   cleanup();
+  captureEntrySource('');
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -294,4 +296,36 @@ it('시험 당일 회차는 D-0 대신 오늘 시험으로 표시하고 결과 �
   expect(screen.queryByText(/D-0/)).toBeNull();
   expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('하루 5분씩 이어가요');
   expect(screen.queryByText(/충분해요/)).toBeNull();
+});
+
+it.each([
+  ['알림으로 들어와 목표가 없으면', '?from=daily_push', true],
+  ['알림이 아닌 진입이면', '', false],
+  ['다른 출처 표시면', '?from=share', false],
+])('%s 학습 알림 끄는 경로 안내 여부가 정해진다', async (_label, search, shown) => {
+  captureEntrySource(search);
+  renderExamsResult('/onboarding', () =>
+    Response.json({
+      today: '2026-12-20',
+      exams: [goalExam],
+      goal: { targetGrade: null, exam: null, needsReselection: false },
+    }),
+  );
+
+  expect(await screen.findByRole('radio', { name: /심화 2급/ })).toBeTruthy();
+  const guide = screen.queryByText(/학습 알림을 그만 받고 싶다면/);
+  if (shown) {
+    expect(guide?.textContent).toContain('화면 오른쪽 위 더보기(⋯) → 설정에서 끌 수 있어요.');
+    expect(guide?.textContent).toContain('토스 앱 → 전체 → 설정 → 알림 → 서비스별 알림');
+  } else {
+    expect(guide).toBeNull();
+  }
+});
+
+it('알림으로 들어왔어도 목표가 있는 목표 변경 화면에는 안내를 띄우지 않는다', async () => {
+  captureEntrySource('?from=daily_push');
+  renderGoalChange({ targetGrade: 2, exam: goalExam, needsReselection: false }, () => undefined);
+
+  expect(await screen.findByRole('heading', { name: '목표를 바꿀 수 있어요' })).toBeTruthy();
+  expect(screen.queryByText(/학습 알림을 그만 받고 싶다면/)).toBeNull();
 });

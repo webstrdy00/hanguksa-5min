@@ -8,10 +8,11 @@ import { queryKeys } from '../api/hooks.ts';
 import type { CompleteResponse, SessionResponse } from '../api/types.ts';
 import { ResultScreen } from './ResultScreen.tsx';
 
-const { analytics } = vi.hoisted(() => ({
-  analytics: { log: vi.fn(), screen: vi.fn() },
+const { analytics, share } = vi.hoisted(() => ({
+  analytics: { log: vi.fn(), screen: vi.fn(), click: vi.fn() },
+  share: { createLink: vi.fn(), sendMessage: vi.fn() },
 }));
-vi.mock('@apps-in-toss/web-framework', () => ({ Analytics: analytics }));
+vi.mock('@apps-in-toss/web-framework', () => ({ Analytics: analytics, Share: share }));
 
 function makeSession(completed = false): SessionResponse {
   return {
@@ -84,6 +85,9 @@ beforeEach(() => {
   vi.stubEnv('VITE_API_BASE_URL', 'http://test.local');
   analytics.log.mockReset().mockResolvedValue(undefined);
   analytics.screen.mockReset().mockResolvedValue(undefined);
+  analytics.click.mockReset().mockResolvedValue(undefined);
+  share.createLink.mockReset().mockResolvedValue('https://toss.im/_m/MOCK');
+  share.sendMessage.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -544,3 +548,34 @@ it.each([false, true])(
     );
   },
 );
+
+it('오늘 결과에서 공유하면 점수 없이 연속일과 링크만 공유 창에 넘긴다', async () => {
+  const state = makeSession();
+  vi.stubGlobal('fetch', (input: string) => {
+    if (!String(input).includes('/complete')) return Promise.resolve(Response.json(state));
+    state.session = makeSession(true).session;
+    return Promise.resolve(Response.json(makeComplete()));
+  });
+  renderScreen();
+  await screen.findByText('연속 학습 3일째');
+  expect(share.sendMessage).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole('button', { name: '친구에게 공유하기' }));
+  await waitFor(() => expect(share.sendMessage).toHaveBeenCalledTimes(1));
+  const { message } = share.sendMessage.mock.calls[0]![0] as { message: string };
+  expect(message).toContain('3일째 이어서 공부하고 있어요.');
+  expect(message).toContain('https://toss.im/_m/MOCK');
+  expect(message).not.toMatch(/4|고려/);
+  expect(analytics.click).toHaveBeenCalledExactlyOnceWith({ log_name: 'click_share_result' });
+});
+
+it('공유 창을 열 수 없어도 결과 화면을 유지하고 짧게 안내한다', async () => {
+  share.sendMessage.mockRejectedValue(new Error('MOCK no bridge'));
+  vi.stubGlobal('fetch', () => Promise.resolve(Response.json(makeSession(true))));
+  renderScreen();
+  await screen.findByText('오늘의 결과');
+  await userEvent.click(screen.getByRole('button', { name: '친구에게 공유하기' }));
+  expect(await screen.findByText(/지금은 공유 창을 열 수 없어요/)).toBeTruthy();
+  expect(screen.getByText('오늘의 결과')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+});

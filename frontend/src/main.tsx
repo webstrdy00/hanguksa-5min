@@ -6,6 +6,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App.tsx';
 import { AuthProvider } from './auth/AuthProvider.tsx';
 import './index.css';
+import { captureEntrySource } from './notifications/entry-source.ts';
 
 /**
  * 앱 진입점.
@@ -31,6 +32,9 @@ const queryClient = new QueryClient({
     mutations: { retry: false },
   },
 });
+
+// 첫 화면 분기가 주소를 바꾸기 전에 읽는다.
+captureEntrySource(window.location.search);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
