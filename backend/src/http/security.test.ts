@@ -95,6 +95,31 @@ describe('보안 헤더와 오류 응답', () => {
   });
 
   it.each([
+    ['PUT', '/v1/notifications/consent'],
+    ['PATCH', '/v1/profile/goal'],
+    ['DELETE', '/v1/account'],
+    ['POST', '/v1/study/today'],
+  ])('미니앱 주소의 %s %s 사전 요청을 허용한다', async (method, url) => {
+    const origin = 'https://hanguksa5min.apps.tossmini.com';
+    const response = await app.inject({
+      method: 'OPTIONS',
+      url,
+      headers: {
+        origin,
+        'access-control-request-method': method,
+        'access-control-request-headers': 'content-type,authorization',
+      },
+    });
+    expect(response.statusCode).toBe(204);
+    expect(response.headers['access-control-allow-origin']).toBe(origin);
+    expect(
+      String(response.headers['access-control-allow-methods'])
+        .split(',')
+        .map((value) => value.trim()),
+    ).toContain(method);
+  });
+
+  it.each([
     'https://other-app.apps.tossmini.com',
     'https://hanguksa5min.apps.tossmini.com.attacker.example',
     'http://hanguksa5min.apps.tossmini.com',

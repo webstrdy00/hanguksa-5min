@@ -270,6 +270,8 @@ describe('추가 연습 화면', () => {
     expect(screen.getByText('3')).toBeTruthy();
     expect(screen.queryByText(/연속 학습/)).toBeNull();
     await screen.findByRole('button', { name: '5문제 더 풀기 (남은 1회)' });
+    // 공유는 오늘 학습 결과에만 둔다 (AGENTS §9 #22).
+    expect(screen.queryByRole('button', { name: '친구에게 공유하기' })).toBeNull();
     await waitFor(() =>
       expect(analytics.log).toHaveBeenCalledWith({
         log_name: 'complete_extra_practice',

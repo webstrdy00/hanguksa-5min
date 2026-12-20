@@ -17,6 +17,7 @@ import { trackScreen } from '../analytics/events.ts';
 import { ERA_LABELS } from '../api/types.ts';
 import { ExtraPracticeCta } from '../components/ExtraPracticeCta.tsx';
 import { practiceAction } from '../components/practice-action.ts';
+import { ShareResultButton } from '../components/ShareResultButton.tsx';
 import {
   ActionButton,
   AsyncBoundary,
@@ -275,6 +276,15 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
                   )}
                 </div>
               </Section>
+
+              {/* 공유는 오늘 학습 결과에만 둔다. 추가 연습 결과에는 없다 (AGENTS §9 #22). */}
+              {!isPractice && (
+                <Section>
+                  <div style={{ marginTop: 20 }}>
+                    <ShareResultButton streakDays={streakDays} />
+                  </div>
+                </Section>
+              )}
 
               {voidedCount > 0 && (
                 <Section>

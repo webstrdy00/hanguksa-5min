@@ -13,6 +13,7 @@ import {
   StatusTag,
 } from '../components/common.tsx';
 import { openPrivacyPolicy } from '../legal/privacy.ts';
+import { notificationsLaunched } from '../notifications/consent.ts';
 import { colors, formatDday } from '../theme.ts';
 
 /**
@@ -138,10 +139,13 @@ export function SettingsScreen(): JSX.Element {
         </Section>
       )}
 
-      <Section>
-        <h2 style={{ fontSize: 15, fontWeight: 700, margin: '24px 0 8px' }}>알림</h2>
-        <NotificationSetting />
-      </Section>
+      {/* 콘솔 승인 전(템플릿 코드 없음)에는 알림이 없으므로 영역을 두지 않는다 (§9 #23). */}
+      {notificationsLaunched() && (
+        <Section>
+          <h2 style={{ fontSize: 15, fontWeight: 700, margin: '24px 0 8px' }}>알림</h2>
+          <NotificationSetting />
+        </Section>
+      )}
 
       <Section>
         <h2 style={{ fontSize: 15, fontWeight: 700, margin: '24px 0 8px' }}>데이터 삭제</h2>

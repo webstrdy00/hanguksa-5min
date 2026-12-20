@@ -14,6 +14,8 @@ import {
   UnofficialNotice,
 } from '../components/common.tsx';
 import { ExamsLoadError } from '../components/ExamsLoadError.tsx';
+import { NOTIFICATION_OFF_GUIDE } from '../notifications/consent.ts';
+import { enteredFromDailyPush } from '../notifications/entry-source.ts';
 import { colors, formatDday } from '../theme.ts';
 
 /**
@@ -94,6 +96,22 @@ export function OnboardingScreen(): JSX.Element {
             ? '지금까지의 학습 기록은 그대로 남아요.'
             : '목표를 고르면 매일 5문제를 준비해 드려요.'}
         </p>
+        {/* 알림으로 들어왔는데 목표가 없으면 데이터를 삭제한 뒤다. 끄는 경로를 알려 준다 (§9 #23). */}
+        {exams.data != null && !hasGoal && enteredFromDailyPush() && (
+          <p
+            style={{
+              margin: '0 0 8px',
+              padding: 14,
+              borderRadius: 12,
+              background: colors.surfaceSubtle,
+              color: colors.textSecondary,
+              fontSize: 15,
+              lineHeight: 1.6,
+            }}
+          >
+            학습 알림을 그만 받고 싶다면 {NOTIFICATION_OFF_GUIDE}
+          </p>
+        )}
       </Section>
       <UnofficialNotice compact />
 
