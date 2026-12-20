@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { trackClick, trackScreen } from '../analytics/events.ts';
 import { useCorrections, useExams, usePracticeStatus, useProgress } from '../api/hooks.ts';
 import { ERA_LABELS } from '../api/types.ts';
+import { CivilServiceGuide } from '../components/CivilServiceGuide.tsx';
 import { ExamsLoadError } from '../components/ExamsLoadError.tsx';
 import { ExtraPracticeCta } from '../components/ExtraPracticeCta.tsx';
 import { practiceAction } from '../components/practice-action.ts';
@@ -26,6 +27,7 @@ import { colors } from '../theme.ts';
  * 목표 회차가 만료되면 다음 목표 선택으로 전환한다 (08 §4).
  * 회차를 나중에 고르기로 했으면 D-day 대신 목표 급수만 보여 주고 학습은 그대로 열어 둔다 (§9 #20).
  * 그래도 오답노트·학습현황·설정(데이터 삭제 포함)으로 가는 길은 막지 않는다.
+ * 심화 3급 목표면 9급 공채 한국사 대체 안내와 공식 사이트 링크를 둔다.
  */
 export function HomeScreen(): JSX.Element {
   const navigate = useNavigate();
@@ -312,6 +314,13 @@ export function HomeScreen(): JSX.Element {
                           {corrections.data.corrections[0]?.message}
                         </p>
                       </div>
+                    </Section>
+                  )}
+
+                  {/* 9급 공채 한국사 대체 기준이 3급 이상이다. 3급 목표에만 보여 홈을 가볍게 둔다. */}
+                  {goal.targetGrade === 3 && (
+                    <Section>
+                      <CivilServiceGuide />
                     </Section>
                   )}
                 </>

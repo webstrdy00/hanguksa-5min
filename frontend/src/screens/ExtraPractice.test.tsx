@@ -541,6 +541,52 @@ describe('홈', () => {
     },
   );
 
+  it.each([
+    [1, false],
+    [2, false],
+    [3, true],
+  ] as const)(
+    '목표 심화 %i급이면 9급 공채 안내 표시 여부는 %s 이다',
+    async (targetGrade, shown) => {
+      routeFetch({
+        'GET /v1/exams': () => Response.json({ ...exams, goal: { ...exams.goal, targetGrade } }),
+        'GET /v1/progress': () => Response.json(progress),
+        'GET /v1/corrections': () => Response.json({ corrections: [] }),
+        'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+      });
+      renderAt('/');
+
+      await screen.findByRole('button', { name: '오늘 5문제 풀기' });
+      expect(screen.queryByRole('heading', { name: '9급 공채를 준비하고 있다면' }) != null).toBe(
+        shown,
+      );
+      expect(screen.queryByRole('button', { name: '공식 사이트에서 접수 일정 보기' }) != null).toBe(
+        shown,
+      );
+    },
+  );
+
+  it('목표 회차를 다시 골라야 하면 3급 목표여도 9급 공채 안내를 보여 주지 않는다', async () => {
+    routeFetch({
+      'GET /v1/exams': () =>
+        Response.json({
+          ...exams,
+          goal: {
+            targetGrade: 3,
+            needsReselection: true,
+            exam: { ...exams.goal.exam, dday: -1, selectable: false },
+          },
+        }),
+      'GET /v1/progress': () => Response.json(progress),
+      'GET /v1/corrections': () => Response.json({ corrections: [] }),
+      'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+    });
+    renderAt('/');
+
+    await screen.findByRole('button', { name: '목표 다시 고르기' });
+    expect(screen.queryByRole('heading', { name: '9급 공채를 준비하고 있다면' })).toBeNull();
+  });
+
   it('일정 조회가 실패하면 일정 없음과 구분해 알리고 기록·설정 링크는 남긴다', async () => {
     let examsFail = true;
     routeFetch({

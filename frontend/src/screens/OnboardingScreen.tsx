@@ -30,7 +30,7 @@ import { colors, formatDday } from '../theme.ts';
 const GRADES = [
   { value: 1, label: '1급', description: '가장 높은 등급을 목표로 해요' },
   { value: 2, label: '2급', description: '무난하게 준비하고 있어요' },
-  { value: 3, label: '3급', description: '기초부터 차근차근 할래요' },
+  { value: 3, label: '3급', description: '9급 공채 한국사 대체 기준이에요' },
 ] as const;
 
 /** 회차 선택의 "나중에 고를게요". 회차 id(UUID)와 겹치지 않는다. */
