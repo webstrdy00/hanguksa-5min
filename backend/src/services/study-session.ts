@@ -439,7 +439,7 @@ interface RoundRow {
  * daily 는 전날 오늘 학습, practice 는 전날의 진행 중 추가 연습 회차를 찾는다.
  * 유예창 밖이거나 이미 마쳤으면 null 이다. 판단 기준은 서버 시각뿐이다.
  */
-async function findCarriedOverSessionId(
+export async function findCarriedOverSessionId(
   userId: string,
   now: Date,
   kind: 'daily' | 'practice',
