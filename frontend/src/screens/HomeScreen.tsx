@@ -38,8 +38,9 @@ export function HomeScreen(): JSX.Element {
   const practice = usePracticeStatus(true);
   const daily = practice.data?.daily;
   const carriedOver = daily?.carriedOver === true;
-  // 자정 유예창에 전날 세션이 남아 있으면 그 세션을 마치는 것이 먼저다.
-  const dailyCompleted = practice.data?.dailyCompleted === true && !carriedOver;
+  // 유예창에 전날 추가 연습이 남아 있으면 practice.dailyCompleted 는 전날 기준이다.
+  // 지금 풀 오늘 학습의 완료 여부는 daily 로만 판단한다.
+  const dailyCompleted = daily?.completed === true;
   // 01:00 KST 유예창이 지나 어제 학습을 더 마칠 수 없게 됐다. 오늘 학습을 마칠 때까지만 알린다 (§9 #21).
   const yesterdayClosed = daily?.yesterdayClosed === true && !dailyCompleted;
   // 조회 실패·로딩 중에는 진행을 단정하지 않고 기본 시작 버튼을 둔다. /study 가 같은 세션을 이어 준다.
@@ -48,7 +49,8 @@ export function HomeScreen(): JSX.Element {
   const inProgress = daily?.started === true && !daily.completed && answeredCount > 0;
   const allAnswered = inProgress && answeredCount >= validCount;
   const remaining = validCount - answeredCount;
-  const practiceAvailable = practiceAction(practice.data).type !== 'none';
+  const practiceType = practiceAction(practice.data).type;
+  const practiceAvailable = practiceType !== 'none';
 
   useEffect(() => {
     trackScreen('home');
@@ -352,18 +354,22 @@ export function HomeScreen(): JSX.Element {
                     {carriedOver ? '어제 결과 확인하기' : '오늘 결과 확인하기'}
                   </ActionButton>
                 ) : (
-                  <ActionButton
-                    onClick={() => {
-                      trackClick('start_daily_study');
-                      void navigate('/study');
-                    }}
-                  >
-                    {inProgress
-                      ? `${carriedOver ? '어제 남은' : '남은'} ${remaining}문제 이어서 풀기`
-                      : carriedOver
-                        ? '어제 5문제 마저 풀기'
-                        : '오늘 5문제 풀기'}
-                  </ActionButton>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <ActionButton
+                      onClick={() => {
+                        trackClick('start_daily_study');
+                        void navigate('/study');
+                      }}
+                    >
+                      {inProgress
+                        ? `${carriedOver ? '어제 남은' : '남은'} ${remaining}문제 이어서 풀기`
+                        : carriedOver
+                          ? '어제 5문제 마저 풀기'
+                          : '오늘 5문제 풀기'}
+                    </ActionButton>
+                    {/* 전날 시작한 추가 연습은 01:00 까지 마칠 수 있다. 새 회차는 여기서 열지 않는다. */}
+                    {practiceType === 'resume' && <ExtraPracticeCta variant="secondary" />}
+                  </div>
                 )}
               </BottomCta>
             </>

@@ -63,7 +63,14 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
   // 건너뛰지 않고 제외 안내를 보여 준다 (09 §2). 세션을 처음 볼 때만 정하므로,
   // 방금 채점한 문항은 같은 세션이 다시 조회돼도 해설을 읽기 전에 넘어가지 않는다.
   const [entry, setEntry] = useState<{ sessionId: string; allAnswered: boolean } | null>(null);
-  if (sessionId != null && entry?.sessionId !== sessionId) {
+  const isNewEntry = sessionId != null && entry?.sessionId !== sessionId;
+  // 캐시에 남은 마친 세션은 자정 전의 것일 수 있다. 서버가 지금 풀 세션을 알려 줄 때까지
+  // 결과 화면으로 보내지 않는다 (09 §1). 조회가 실패하면 오류와 재시도를 보여 준다.
+  const unconfirmedFinished =
+    isNewEntry &&
+    (session.data?.session.completedAt != null || items.every((item) => item.answered)) &&
+    (session.isError || (session.isFetching && !session.isFetchedAfterMount));
+  if (isNewEntry && !unconfirmedFinished) {
     const firstOpen = items.findIndex((item) => !item.answered);
     setEntry({ sessionId, allAnswered: items.length > 0 && firstOpen === -1 });
     setCursor(firstOpen === -1 ? 0 : firstOpen);
@@ -124,6 +131,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
 
   const remaining = items.filter((item) => !item.voided && !item.answered).length;
   const showsBottomCta =
+    !unconfirmedFinished &&
     session.data != null &&
     !(session.data.session.completedAt != null && remaining === 0) &&
     current != null;
@@ -191,7 +199,11 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
   return (
     <Screen hasBottomCta={showsBottomCta}>
       <AsyncBoundary
-        query={{ ...session, refetch: () => void refreshSession() }}
+        query={{
+          ...session,
+          isPending: session.isPending || (unconfirmedFinished && !session.isError),
+          refetch: () => void refreshSession(),
+        }}
         loadingLabel={preparingLabel}
       >
         {(data) => {

@@ -319,8 +319,24 @@ describe('홈', () => {
     });
   }
 
+  /** 서버가 오늘 학습을 시작하기 전에 주는 현황 */
+  function notStarted(overrides: Partial<PracticeStatus> = {}): PracticeStatus {
+    return status({
+      dailyCompleted: false,
+      daily: {
+        started: false,
+        carriedOver: false,
+        completed: false,
+        answeredCount: 0,
+        validCount: 0,
+        yesterdayClosed: false,
+      },
+      ...overrides,
+    });
+  }
+
   it('오늘 학습 전에는 오늘 5문제 풀기만 보여준다', async () => {
-    homeRoutes(status({ dailyCompleted: false }));
+    homeRoutes(notStarted());
     renderAt('/');
 
     await screen.findByRole('button', { name: '오늘 5문제 풀기' });
@@ -340,7 +356,7 @@ describe('홈', () => {
         }),
       'GET /v1/progress': () => Response.json(progress),
       'GET /v1/corrections': () => Response.json({ corrections: [] }),
-      'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+      'GET /v1/study/practice': () => Response.json(notStarted()),
     });
     renderAt('/');
 
@@ -368,6 +384,21 @@ describe('홈', () => {
       .setup()
       .click(await screen.findByRole('button', { name: '추가 연습 이어서 풀기' }));
 
+    await screen.findByText('MOCK 문항 1-0');
+  });
+
+  it('자정 유예창에 어제 추가 연습이 남아 있어도 오늘 학습을 완료로 표시하지 않는다', async () => {
+    // 현황의 기준 날짜는 어제라 dailyCompleted 가 true 지만, 새 날 학습은 시작 전이다.
+    homeRoutes(
+      notStarted({ dailyCompleted: true, startedRounds: 1, current: makeSession(1, false, false) }),
+    );
+    renderAt('/');
+
+    await screen.findByRole('button', { name: '오늘 5문제 풀기' });
+    expect(screen.queryByText('오늘 학습 완료')).toBeNull();
+    expect(screen.queryByRole('button', { name: '오늘 결과 보기' })).toBeNull();
+    // 01:00 까지는 어제 회차도 마칠 수 있으니 이어 푸는 길을 남긴다 (09 §1).
+    await userEvent.setup().click(screen.getByRole('button', { name: '추가 연습 이어서 풀기' }));
     await screen.findByText('MOCK 문항 1-0');
   });
 
@@ -472,7 +503,7 @@ describe('홈', () => {
           }),
         'GET /v1/progress': () => Response.json(progress),
         'GET /v1/corrections': () => Response.json({ corrections: [] }),
-        'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+        'GET /v1/study/practice': () => Response.json(notStarted()),
       });
       renderAt('/');
 
@@ -525,7 +556,7 @@ describe('홈', () => {
           }),
         'GET /v1/progress': () => Response.json(progress),
         'GET /v1/corrections': () => Response.json({ corrections: [] }),
-        'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+        'GET /v1/study/practice': () => Response.json(notStarted()),
       });
       renderAt('/');
 
@@ -552,7 +583,7 @@ describe('홈', () => {
         'GET /v1/exams': () => Response.json({ ...exams, goal: { ...exams.goal, targetGrade } }),
         'GET /v1/progress': () => Response.json(progress),
         'GET /v1/corrections': () => Response.json({ corrections: [] }),
-        'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+        'GET /v1/study/practice': () => Response.json(notStarted()),
       });
       renderAt('/');
 
@@ -579,7 +610,7 @@ describe('홈', () => {
         }),
       'GET /v1/progress': () => Response.json(progress),
       'GET /v1/corrections': () => Response.json({ corrections: [] }),
-      'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+      'GET /v1/study/practice': () => Response.json(notStarted()),
     });
     renderAt('/');
 
@@ -604,7 +635,7 @@ describe('홈', () => {
           : Response.json(exams),
       'GET /v1/progress': () => Response.json(progress),
       'GET /v1/corrections': () => Response.json({ corrections: [] }),
-      'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+      'GET /v1/study/practice': () => Response.json(notStarted()),
     });
     renderAt('/');
 

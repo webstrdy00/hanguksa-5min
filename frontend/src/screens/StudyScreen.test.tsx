@@ -185,6 +185,67 @@ describe('StudyScreen', () => {
     expect(screen.queryByRole('button', { name: '결과 보기' })).toBeNull();
   });
 
+  /** 자정 전에 마친 세션이 캐시에 남은 채 다시 들어온 상태 */
+  function clientWithFinishedSession(): QueryClient {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    client.setQueryData<SessionResponse>(queryKeys.session, {
+      session: { ...session.session, completedAt: '2026-08-23T14:58:00.000Z', score: 5 },
+      items: session.items.map((item) => ({
+        ...item,
+        answered: true,
+        selectedIndex: 0,
+        correctIndex: 0,
+        isCorrect: true,
+      })),
+    });
+    return client;
+  }
+
+  it('캐시에 어제 마친 세션이 남아 있어도 새 날 문제를 연다', async () => {
+    const pending = deferredResponse();
+    // 재조회마다 새 Response 가 필요하다(본문은 한 번만 읽을 수 있다).
+    vi.stubGlobal('fetch', () => pending.promise.then((response) => response.clone()));
+    renderScreen(true, clientWithFinishedSession());
+
+    // 서버가 오늘 세션을 알려 주기 전에는 어제 결과로 넘기지 않는다.
+    expect(screen.getByText('오늘의 문제를 준비하고 있어요')).toBeTruthy();
+    await act(async () => {
+      pending.resolve(
+        Response.json({
+          ...session,
+          session: { ...session.session, id: 'session-next-day', studyDate: '2026-08-24' },
+        }),
+      );
+      await pending.promise;
+    });
+
+    expect(await screen.findByText('문항 0 입니다')).toBeTruthy();
+    expect(screen.queryByText('테스트 결과 화면')).toBeNull();
+  });
+
+  it('마친 세션을 다시 확인하지 못하면 재시도할 수 있다', async () => {
+    let fail = true;
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(
+        fail
+          ? Response.json(
+              { code: 'INVALID_REQUEST', message: 'MOCK 실패', requestId: 'r', retryable: false },
+              { status: 400 },
+            )
+          : Response.json({ ...session, session: { ...session.session, id: 'session-next-day' } }),
+      ),
+    );
+    renderScreen(false, clientWithFinishedSession());
+
+    const retry = await screen.findByRole('button', { name: /다시 시도|새로고침/ });
+    expect(screen.queryByText('테스트 결과 화면')).toBeNull();
+    fail = false;
+    await userEvent.setup().click(retry);
+    expect(await screen.findByText('문항 0 입니다')).toBeTruthy();
+  });
+
   it.each([
     ['완료 전', null],
     ['완료 후', '2026-08-23T00:05:00.000Z'],
