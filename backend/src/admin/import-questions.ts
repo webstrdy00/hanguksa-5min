@@ -3,7 +3,16 @@ import process from 'node:process';
 import { issueAdminToken } from '../auth/admin-token.ts';
 import { db } from '../db/client.ts';
 import { adminUsers } from '../db/schema/admin.ts';
-import { eq } from 'drizzle-orm';
+import { questionRevisions } from '../db/schema/content.ts';
+import { and, eq } from 'drizzle-orm';
+import {
+  identityOf,
+  importKey,
+  matchStored,
+  remainingTransitions,
+  type QuestionContent,
+  type StoredRevision,
+} from './import-match.ts';
 
 /**
  * 문항 일괄 투입 (04 §3 파이프라인 ⑥, 11단계).
@@ -17,6 +26,9 @@ import { eq } from 'drizzle-orm';
  *    `--publish` 를 줘야 review → approved → published 로 올린다.
  *    04 §4 와 01 §8 이 "AI 생성 문항 자동 게시 금지"를 요구하므로,
  *    사람이 검수한 파일에만 --publish 를 붙여야 한다.
+ *
+ * 다시 실행해도 안전하다. 같은 내용이 이미 있으면 새로 만들지 않고 그 revision 을 이어 처리한다.
+ * 정답이나 해설만 바뀐 문항은 실패로 알린다. 기존 문항의 수정은 새 revision 으로 넣어야 한다.
  *
  * 입력 파일 형식 (JSON 배열):
  * [
@@ -58,23 +70,39 @@ async function readStatus(
   questionId: string,
   revisionId: string,
 ): Promise<string> {
-  const response = await fetch(`${base}/admin/v1/questions/${questionId}`, { headers });
-  if (!response.ok) return 'draft';
+  const response = await fetchWithRetry(`${base}/admin/v1/questions/${questionId}`, { headers });
+  if (!response.ok) throw new Error(`상태 조회 실패 ${response.status}`);
 
   const body = (await response.json()) as {
     revisions?: { id: string; status: string }[];
   };
-  return body.revisions?.find((r) => r.id === revisionId)?.status ?? 'draft';
+  const status = body.revisions?.find((r) => r.id === revisionId)?.status;
+  if (status == null) throw new Error('상태 조회 결과에 revision 이 없습니다.');
+  return status;
 }
 
-/** 같은 문항을 두 번 넣지 않게 내용 기반 멱등 키를 만든다. */
-function contentKey(item: unknown): string {
-  const prompt = (item as { prompt?: string }).prompt ?? '';
-  let hash = 0;
-  for (let i = 0; i < prompt.length; i += 1) {
-    hash = (hash * 31 + prompt.charCodeAt(i)) | 0;
+async function loadStoredRevisions(): Promise<Map<string, StoredRevision[]>> {
+  const rows = await db
+    .select({
+      questionId: questionRevisions.questionId,
+      revisionId: questionRevisions.id,
+      revision: questionRevisions.revision,
+      status: questionRevisions.status,
+      prompt: questionRevisions.prompt,
+      choices: questionRevisions.choices,
+      correctIndex: questionRevisions.correctIndex,
+      explanation: questionRevisions.explanation,
+    })
+    .from(questionRevisions);
+
+  const stored = new Map<string, StoredRevision[]>();
+  for (const row of rows) {
+    // choices 는 jsonb 라 타입이 없다. 저장 형식은 DB 제약과 관리자 API 가 문자열 배열로 보장한다.
+    const revision = { ...row, choices: row.choices as string[] };
+    const key = identityOf(revision);
+    stored.set(key, [...(stored.get(key) ?? []), revision]);
   }
-  return Math.abs(hash).toString(36);
+  return stored;
 }
 
 interface ImportResult {
@@ -108,11 +136,11 @@ async function getAdminToken(): Promise<string> {
   const [admin] = await db
     .select({ id: adminUsers.id, role: adminUsers.role })
     .from(adminUsers)
-    .where(eq(adminUsers.role, 'admin'))
+    .where(and(eq(adminUsers.role, 'admin'), eq(adminUsers.status, 'active')))
     .limit(1);
 
   if (admin == null) {
-    throw new Error('admin 역할 계정이 없습니다. 먼저 관리자 계정을 만들어주세요.');
+    throw new Error('활성 상태인 admin 역할 계정이 없습니다. 먼저 관리자 계정을 만들어주세요.');
   }
 
   const issued = await issueAdminToken(admin.id, 'admin');
@@ -131,35 +159,43 @@ async function main(): Promise<void> {
   console.log(`[import] ${raw.length}개 문항 · 대상 ${base} · publish=${publish}`);
 
   const results: ImportResult[] = [];
+  const stored = await loadStoredRevisions();
 
   for (const [index, item] of raw.entries()) {
     try {
+      const match = matchStored(item as QuestionContent, stored);
+      if (match.kind === 'conflict') {
+        throw new Error(
+          `이미 있는 문항과 발문·보기가 같고 정답이나 해설이 다릅니다 (문항 ${match.revision.questionId}). 새 revision 으로 넣어주세요.`,
+        );
+      }
+
       // 1) question + revision 1 을 한 번에 생성한다 (draft).
       //    서버가 한 트랜잭션으로 처리하므로 반쪽짜리 문항이 생기지 않는다.
-      const created = await fetchWithRetry(`${base}/admin/v1/questions`, {
-        method: 'POST',
-        headers: { ...headers, 'idempotency-key': `import-${index}-${contentKey(item)}` },
-        body: JSON.stringify(item),
-      });
-      if (!created.ok) {
-        const body = await created.text();
-        throw new Error(`생성 실패 ${created.status} ${body.slice(0, 240)}`);
+      let ids: { questionId: string; revisionId: string };
+      if (match.kind === 'existing') {
+        ids = match.revision;
+      } else {
+        const created = await fetchWithRetry(`${base}/admin/v1/questions`, {
+          method: 'POST',
+          headers: { ...headers, 'idempotency-key': importKey(item) },
+          body: JSON.stringify(item),
+        });
+        if (!created.ok) {
+          const body = await created.text();
+          throw new Error(`생성 실패 ${created.status} ${body.slice(0, 240)}`);
+        }
+        ids = (await created.json()) as { questionId: string; revisionId: string };
       }
-      const { questionId, revisionId } = (await created.json()) as {
-        questionId: string;
-        revisionId: string;
-      };
+      const { questionId, revisionId } = ids;
 
-      // 멱등 재생으로 이미 올라간 문항일 수 있다. 현재 상태를 먼저 읽는다.
+      // 앞선 실행에서 이미 올라간 문항일 수 있다. 현재 상태를 먼저 읽는다.
       let status = await readStatus(base, headers, questionId, revisionId);
 
       if (publish) {
         // 상태 머신을 순서대로 통과시킨다. 건너뛰면 서버가 막는다.
         // 이미 지난 단계는 건너뛴다. 재실행해도 안전해야 한다.
-        const path = ['draft', 'review', 'approved', 'published'] as const;
-        const from = Math.max(0, path.indexOf(status as (typeof path)[number]));
-
-        for (const next of path.slice(from + 1)) {
+        for (const next of remainingTransitions(status)) {
           const patched = await fetchWithRetry(`${base}/admin/v1/revisions/${revisionId}/status`, {
             method: 'PATCH',
             headers,
@@ -187,8 +223,13 @@ async function main(): Promise<void> {
   const failed = results.filter((r) => !r.ok);
 
   console.log(`\n[import] 성공 ${ok.length} / 실패 ${failed.length}`);
+  const withdrawn = ok.filter((r) => r.status === 'retired' || r.status === 'voided');
+  if (withdrawn.length > 0) {
+    const numbers = withdrawn.map((r) => `#${r.index + 1}(${r.status})`).join(', ');
+    console.log(`[import] 이미 내려간 문항이라 그대로 둠: ${numbers}`);
+  }
   for (const f of failed) {
-    console.error(`  #${f.index}: ${f.error}`);
+    console.error(`  #${f.index + 1}: ${f.error}`);
   }
 
   if (publish && ok.length > 0) {

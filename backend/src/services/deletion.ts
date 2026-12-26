@@ -81,8 +81,15 @@ export async function requestDeletion(
       .limit(1)
       .for('update');
 
-    if (user == null) throw new AppError('NOT_FOUND');
-    if (user.identityStatus === 'deleted') {
+    if (user == null || user.identityStatus === 'deleted') {
+      // 원장에 기록한 뒤 워커나 동시 요청이 먼저 처리했다. 탈퇴는 접수됐으므로 그 작업을 돌려준다.
+      const [accepted] = await tx
+        .select({ id: deletionJobs.id })
+        .from(deletionJobs)
+        .where(eq(deletionJobs.subjectUserId, userId))
+        .orderBy(deletionJobs.id)
+        .limit(1);
+      if (accepted != null) return accepted.id;
       throw new AppError('STATE_CONFLICT', { userMessage: '이미 삭제 요청이 접수됐어요.' });
     }
 
@@ -212,24 +219,28 @@ async function executeDeletion(
 ): Promise<boolean> {
   const steps: DeletionStepRecord[] = [];
 
-  const processed = await db.transaction(async (tx) => {
+  const outcome = await db.transaction(async (tx) => {
     // 여러 인스턴스와 재기동에서도 같은 삭제를 중복 실행하지 않는다.
     const [job] = await tx
       .select({ status: deletionJobs.status })
       .from(deletionJobs)
       .where(eq(deletionJobs.id, jobId))
       .for('update', force ? {} : { skipLocked: true });
-    if (job == null || (!force && job.status === 'completed')) return false;
-    await tx
-      .update(deletionJobs)
-      .set({
-        status: 'in_progress',
-        completedAt: null,
-        startedAt: now,
-        updatedAt: now,
-        lastError: null,
-      })
-      .where(eq(deletionJobs.id, jobId));
+    if (job == null || (!force && job.status === 'completed')) return null;
+    // 이미 끝난 작업을 다시 확인하는 경우(기동 시 원장 재적용)다. 최초 이행 기록은 바꾸지 않는다.
+    const reapplying = job.status === 'completed';
+    if (!reapplying) {
+      await tx
+        .update(deletionJobs)
+        .set({
+          status: 'in_progress',
+          completedAt: null,
+          startedAt: now,
+          updatedAt: now,
+          lastError: null,
+        })
+        .where(eq(deletionJobs.id, jobId));
+    }
     // ---------------------------------------------------------------------
     // 1. 운영 DB — 학습 개인 데이터 (09 §6: 삭제 요청 시 제거)
     // ---------------------------------------------------------------------
@@ -267,13 +278,14 @@ async function executeDeletion(
       .where(eq(mastery.userId, userId))
       .returning({ userId: mastery.userId });
 
-    steps.push({
+    const operationalDb = {
       step: 'operational_db',
       status: 'completed',
       removed: answerCount + removedSessions.length + removedState.length + removedMastery.length,
-      note: 'answers, study_sessions(+items), user_question_state, mastery',
+      note: 'answers, study_sessions(+items), user_question_state, mastery, users',
       at: new Date().toISOString(),
-    });
+    } satisfies DeletionStepRecord;
+    steps.push(operationalDb);
 
     // ---------------------------------------------------------------------
     // 2. 캐시 — V1 은 별도 캐시 계층이 없다 (공통 02 §1 "캐시는 필요 시에만")
@@ -328,7 +340,11 @@ async function executeDeletion(
     // ---------------------------------------------------------------------
     // 5. 사용자 행 파기
     // ---------------------------------------------------------------------
-    await tx.delete(users).where(eq(users.id, userId));
+    const removedUsers = await tx
+      .delete(users)
+      .where(eq(users.id, userId))
+      .returning({ id: users.id });
+    operationalDb.removed += removedUsers.length;
 
     // ---------------------------------------------------------------------
     // 6. 백업 — 보관 주기가 지나야 소거된다. 예약으로 기록한다 (공통 04 §4).
@@ -340,6 +356,19 @@ async function executeDeletion(
       at: new Date().toISOString(),
     });
 
+    if (reapplying) {
+      // 되살아난 행을 실제로 지웠을 때만 최초 기록 뒤에 덧붙인다. 각 단계의 at 이 재이행 시각이다.
+      if (!steps.some((step) => (step.removed ?? 0) > 0)) return 'unchanged';
+      await tx
+        .update(deletionJobs)
+        .set({
+          updatedAt: new Date(),
+          steps: sql`${deletionJobs.steps} || ${JSON.stringify(steps)}::jsonb`,
+        })
+        .where(eq(deletionJobs.id, jobId));
+      return 'reapplied';
+    }
+
     await tx
       .update(deletionJobs)
       .set({
@@ -349,15 +378,17 @@ async function executeDeletion(
         steps: sql`${JSON.stringify(steps)}::jsonb`,
       })
       .where(eq(deletionJobs.id, jobId));
-    return true;
+    return 'completed';
   });
 
-  if (processed) logger.info({ jobId, steps: steps.length }, 'deletion_completed');
-  return processed;
+  if (outcome === 'completed') logger.info({ jobId, steps: steps.length }, 'deletion_completed');
+  if (outcome === 'reapplied') logger.warn({ jobId, steps: steps.length }, 'deletion_reapplied');
+  return outcome != null;
 }
 
 /**
  * 기동 시 원장 전체 재적용. completed job도 복원 후 파기를 생략할 근거가 아니다.
+ * 다시 파기하더라도 completed job의 최초 이행 기록(시각·건수)은 보존한다.
  * 실행 오류/불완전 원장은 전파하여 listen과 worker 시작을 막는다.
  */
 export async function replayDeletionJournal(full = true, now = new Date()): Promise<void> {

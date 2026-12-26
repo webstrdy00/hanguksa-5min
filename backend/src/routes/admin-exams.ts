@@ -13,7 +13,7 @@ import {
   replay,
 } from '../http/idempotency.ts';
 import type { AppInstance } from '../http/types.ts';
-import { assertStudyDate } from '../lib/kst.ts';
+import { assertStudyDate, isStudyDate } from '../lib/kst.ts';
 import { writeAuditLog } from '../services/audit.ts';
 
 /**
@@ -24,20 +24,20 @@ import { writeAuditLog } from '../services/audit.ts';
  * 일정이 바뀌면 앱 재배포 없이 D-day 가 갱신된다 (E2E P0).
  */
 
+/** 자릿수만 보면 2026-02-30 이 통과해 저장 단계에서 500 이 난다. 달력에 있는 날짜만 받는다. */
+const examDateSchema = z.string().refine(isStudyDate, '달력에 있는 날짜(YYYY-MM-DD)가 필요해요.');
+
 const createSchema = z.object({
   type: z.enum(EXAM_TYPES),
   round: z.number().int().positive().max(9999),
-  examDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  examDate: examDateSchema,
   sourceUrl: z.string().url().max(500),
   sourceVerifiedAt: z.string().datetime().optional(),
 });
 
 const updateSchema = z
   .object({
-    examDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
+    examDate: examDateSchema.optional(),
     status: z.enum(EXAM_STATUSES).optional(),
     sourceUrl: z.string().url().max(500).optional(),
     sourceVerifiedAt: z.string().datetime().optional(),
@@ -169,7 +169,9 @@ export function registerAdminExamRoutes(app: AppInstance): void {
             detail: { operation: 'create', round: parsed.data.round, type: parsed.data.type },
           });
 
-          return row.id;
+          const body = { id: row.id, type: parsed.data.type, round: parsed.data.round, examDate };
+          await completeIdempotentRequest(tx, request, { status: 201, body });
+          return body;
         });
 
         if (created == null) {
@@ -180,10 +182,7 @@ export function registerAdminExamRoutes(app: AppInstance): void {
           });
         }
 
-        const body = { id: created, type: parsed.data.type, round: parsed.data.round, examDate };
-        await completeIdempotentRequest(request, { status: 201, body });
-
-        return await reply.status(201).send(body);
+        return await reply.status(201).send(created);
       } catch (error) {
         // 실패한 요청이 키를 붙잡고 있으면 재시도가 영원히 막힌다.
         await abortIdempotentRequest(request);
@@ -220,7 +219,9 @@ export function registerAdminExamRoutes(app: AppInstance): void {
           .select()
           .from(examSchedules)
           .where(eq(examSchedules.id, params.data.id))
-          .limit(1);
+          .limit(1)
+          // 감사 기록의 before_state 는 이 수정이 실제로 덮어쓴 값이어야 한다.
+          .for('update');
 
         if (before == null) return null;
 

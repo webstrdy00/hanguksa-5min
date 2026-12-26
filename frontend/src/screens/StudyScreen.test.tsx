@@ -185,6 +185,67 @@ describe('StudyScreen', () => {
     expect(screen.queryByRole('button', { name: '결과 보기' })).toBeNull();
   });
 
+  /** 자정 전에 마친 세션이 캐시에 남은 채 다시 들어온 상태 */
+  function clientWithFinishedSession(): QueryClient {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    client.setQueryData<SessionResponse>(queryKeys.session, {
+      session: { ...session.session, completedAt: '2026-08-23T14:58:00.000Z', score: 5 },
+      items: session.items.map((item) => ({
+        ...item,
+        answered: true,
+        selectedIndex: 0,
+        correctIndex: 0,
+        isCorrect: true,
+      })),
+    });
+    return client;
+  }
+
+  it('캐시에 어제 마친 세션이 남아 있어도 새 날 문제를 연다', async () => {
+    const pending = deferredResponse();
+    // 재조회마다 새 Response 가 필요하다(본문은 한 번만 읽을 수 있다).
+    vi.stubGlobal('fetch', () => pending.promise.then((response) => response.clone()));
+    renderScreen(true, clientWithFinishedSession());
+
+    // 서버가 오늘 세션을 알려 주기 전에는 어제 결과로 넘기지 않는다.
+    expect(screen.getByText('오늘의 문제를 준비하고 있어요')).toBeTruthy();
+    await act(async () => {
+      pending.resolve(
+        Response.json({
+          ...session,
+          session: { ...session.session, id: 'session-next-day', studyDate: '2026-08-24' },
+        }),
+      );
+      await pending.promise;
+    });
+
+    expect(await screen.findByText('문항 0 입니다')).toBeTruthy();
+    expect(screen.queryByText('테스트 결과 화면')).toBeNull();
+  });
+
+  it('마친 세션을 다시 확인하지 못하면 재시도할 수 있다', async () => {
+    let fail = true;
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(
+        fail
+          ? Response.json(
+              { code: 'INVALID_REQUEST', message: 'MOCK 실패', requestId: 'r', retryable: false },
+              { status: 400 },
+            )
+          : Response.json({ ...session, session: { ...session.session, id: 'session-next-day' } }),
+      ),
+    );
+    renderScreen(false, clientWithFinishedSession());
+
+    const retry = await screen.findByRole('button', { name: /다시 시도|새로고침/ });
+    expect(screen.queryByText('테스트 결과 화면')).toBeNull();
+    fail = false;
+    await userEvent.setup().click(retry);
+    expect(await screen.findByText('문항 0 입니다')).toBeTruthy();
+  });
+
   it.each([
     ['완료 전', null],
     ['완료 후', '2026-08-23T00:05:00.000Z'],
@@ -795,6 +856,84 @@ describe('StudyScreen', () => {
     expect(screen.getByRole('button', { name: /다시 시도|새로고침/ })).toBeTruthy();
   });
 
+  it('해설을 보는 중 새 날 세션으로 바뀌면 이전 채점 결과를 새 문항에 붙이지 않는다', async () => {
+    let current: SessionResponse = session;
+    vi.stubGlobal('fetch', (input: string) =>
+      Promise.resolve(Response.json(String(input).includes('/answer') ? answerResponse : current)),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    renderScreen(false, client);
+    await screen.findByText('문항 0 입니다');
+    await userEvent.click(screen.getAllByRole('radio')[1]!);
+    await userEvent.click(screen.getByRole('button', { name: '답 제출하기' }));
+    await screen.findByText('정답 근거 해설입니다');
+
+    // 복습 문항이면 새 날 세션에도 같은 revision 이 다시 나온다.
+    current = {
+      ...session,
+      session: { ...session.session, id: 'session-next-day', studyDate: '2026-08-24' },
+    };
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.session });
+    });
+
+    expect(await screen.findByRole('button', { name: '답 제출하기' })).toBeTruthy();
+    expect(screen.queryByText('정답 근거 해설입니다')).toBeNull();
+    expect(screen.queryByText('틀렸어요')).toBeNull();
+    expect(
+      screen.getAllByRole<HTMLInputElement>('radio').filter((choice) => choice.checked),
+    ).toHaveLength(0);
+  });
+
+  it('해설을 읽는 중 자동 재조회가 실패해도 해설을 그대로 둔다', async () => {
+    let answered = false;
+    let failures = 0;
+    vi.stubGlobal('fetch', (input: string) => {
+      if (String(input).includes('/answer')) {
+        answered = true;
+        return Promise.resolve(Response.json(answerResponse));
+      }
+      if (!answered) return Promise.resolve(Response.json(session));
+      failures += 1;
+      return Promise.resolve(
+        Response.json(
+          { code: 'INVALID_REQUEST', message: 'MOCK 실패', requestId: 'r', retryable: false },
+          { status: 400 },
+        ),
+      );
+    });
+    renderScreen();
+    await screen.findByText('문항 0 입니다');
+    await userEvent.click(screen.getAllByRole('radio')[1]!);
+    await userEvent.click(screen.getByRole('button', { name: '답 제출하기' }));
+    await screen.findByText('정답 근거 해설입니다');
+
+    await waitFor(() => expect(failures).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText('정답 근거 해설입니다')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: '다음 문제' }));
+    expect(await screen.findByText('문항 1 입니다')).toBeTruthy();
+  });
+
+  it('답을 저장하면 모든 탭의 오답노트를 다시 받게 한다', async () => {
+    mockFetch((url) => (url.includes('/answer') ? answerResponse : session));
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const tabs = [queryKeys.wrongNotes('unreviewed', null), queryKeys.wrongNotes('all', 'goryeo')];
+    for (const key of tabs) client.setQueryData(key, { pages: [], pageParams: [] });
+    renderScreen(false, client);
+    await screen.findByText('문항 0 입니다');
+    await userEvent.click(screen.getAllByRole('radio')[1]!);
+    await userEvent.click(screen.getByRole('button', { name: '답 제출하기' }));
+    await screen.findByText('정답 근거 해설입니다');
+
+    expect(tabs.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true]);
+  });
+
   it('오류 제보 버튼이 있고 고른 답을 보내지 않는다고 알린다', async () => {
     mockFetch(() => session);
     renderScreen();
@@ -864,7 +1003,7 @@ describe('StudyScreen first usable question impression', () => {
     expect(trackImpression).not.toHaveBeenCalled();
   });
 
-  it('cancels pending timing when the query errors even if cached questions remain', async () => {
+  it('keeps timing when a refetch errors because the cached question stays usable', async () => {
     const client = cachedClient();
     renderScreen(false, client);
     expect(screen.getByText('문항 0 입니다')).toBeTruthy();
@@ -878,11 +1017,15 @@ describe('StudyScreen first usable question impression', () => {
           error: new Error('MOCK private error detail'),
         });
     });
-    expect(await screen.findByRole('alert')).toBeTruthy();
-    expect(screen.queryByText('문항 0 입니다')).toBeNull();
+    // react-query 는 다음 매크로태스크에 화면을 갱신한다.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByText('문항 0 입니다')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
     advanceFrame();
     advanceFrame();
-    expect(trackImpression).not.toHaveBeenCalled();
+    expect(trackImpression).toHaveBeenCalledOnce();
   });
 
   const unavailable: Array<{ name: string; data: SessionResponse; button: string }> = [

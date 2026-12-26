@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { queryKeys } from '../api/hooks.ts';
 import type { ExamsResponse } from '../api/types.ts';
 import { SettingsScreen } from './SettingsScreen.tsx';
 
@@ -90,5 +92,45 @@ it('시험 당일에는 D-0 대신 오늘 시험으로 표시한다', async () =
     await screen.findByText('2027-02-07 · 오늘 시험', undefined, { timeout: 5_000 }),
   ).toBeTruthy();
   expect(screen.queryByText(/D-0/)).toBeNull();
+  client.clear();
+}, 15_000);
+
+it('정정 안내 날짜를 한국 날짜로 보여준다', async () => {
+  const client = renderWithGoal({ targetGrade: 2, exam: null, needsReselection: false });
+  client.setQueryData(queryKeys.corrections, {
+    corrections: [
+      {
+        id: 'MOCK-notice',
+        noticeType: 'correction',
+        message: 'MOCK 정정',
+        // 한국 시각 2026-12-20 08:00
+        publishedAt: '2026-12-19T23:00:00.000Z',
+      },
+    ],
+  });
+
+  expect(await screen.findByText('2026-12-20', undefined, { timeout: 5_000 })).toBeTruthy();
+  expect(screen.queryByText('2026-12-19')).toBeNull();
+  client.clear();
+}, 15_000);
+
+it('탈퇴를 마치면 삭제한 계정의 캐시를 비운다', async () => {
+  const client = renderWithGoal({ targetGrade: 2, exam: null, needsReselection: false });
+  await screen.findByText('심화 2급 목표', undefined, { timeout: 5_000 });
+  client.setQueryData(queryKeys.progress, { streak: { days: 9 } });
+  vi.stubGlobal('fetch', (_input: string, init?: RequestInit) =>
+    init?.method === 'DELETE'
+      ? Promise.resolve(Response.json({ jobId: 'MOCK-job' }))
+      : // MOCK: 새 계정의 응답은 아직 오지 않았다.
+        new Promise<Response>(() => undefined),
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: '데이터 삭제 및 탈퇴' }));
+  await userEvent.type(screen.getByRole('textbox'), '삭제');
+  await userEvent.click(screen.getByRole('button', { name: '삭제하기' }));
+  await userEvent.click(await screen.findByRole('button', { name: '확인' }));
+
+  expect(client.getQueryData(queryKeys.progress)).toBeUndefined();
+  expect(client.getQueryData(queryKeys.exams)).toBeUndefined();
   client.clear();
 }, 15_000);

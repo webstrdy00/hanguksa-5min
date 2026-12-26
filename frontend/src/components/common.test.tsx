@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, ResponseFormatError } from '../api/client.ts';
 import { AuthInitializationError } from '../auth/errors.ts';
-import { BottomSheetDialog, ErrorState } from './common.tsx';
+import { AsyncBoundary, BottomSheetDialog, ErrorState } from './common.tsx';
 
 afterEach(cleanup);
 
@@ -128,4 +128,22 @@ it('딤 영역을 탭하면 닫히고, 처리 중(onDismiss=null)에는 닫히�
   fireEvent.click(screen.getByRole('button', { name: '시트 열기' }));
   fireEvent.click(screen.getByRole('dialog', { name: '테스트 시트' }).parentElement!);
   expect(screen.getByRole('dialog', { name: '테스트 시트' })).toBeTruthy();
+});
+
+it('이미 받은 내용은 자동 재조회가 실패해도 치우지 않고, 받은 적이 없을 때만 오류를 보여준다', () => {
+  const failed = { isPending: false, isError: true, error: new Error('MOCK'), refetch: vi.fn() };
+  const { rerender } = render(
+    <AsyncBoundary query={{ ...failed, data: '보던 해설' }} loadingLabel="불러오는 중">
+      {(data) => <p>{data}</p>}
+    </AsyncBoundary>,
+  );
+  expect(screen.getByText('보던 해설')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+
+  rerender(
+    <AsyncBoundary query={{ ...failed, data: undefined }} loadingLabel="불러오는 중">
+      {(data) => <p>{data}</p>}
+    </AsyncBoundary>,
+  );
+  expect(screen.getByRole('alert')).toBeTruthy();
 });

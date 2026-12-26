@@ -131,7 +131,8 @@ function decideStatus(
 ): ProgressStatus {
   if (seenCount < MIN_SEEN_FOR_PERCENT) return 'insufficient_data';
   if (averageSmoothed == null) return 'normal';
-  return smoothedAccuracy(correctCount, seenCount) < averageSmoothed ? 'weak' : 'normal';
+  // 성적이 모두 같아도 합산 평균은 0.8000000000000002 처럼 커질 수 있다. 계산 오차는 차이로 보지 않는다.
+  return averageSmoothed - smoothedAccuracy(correctCount, seenCount) > 1e-9 ? 'weak' : 'normal';
 }
 
 export function buildProgressView(rows: MasteryAggregate[]): ProgressView {

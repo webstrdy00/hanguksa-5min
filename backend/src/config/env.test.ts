@@ -115,6 +115,31 @@ describe('loadEnv', () => {
     expect(withCerts.IDENTITY_PROVIDER).toBe('toss');
   });
 
+  it('pepper 를 바꾸면서 버전을 올리지 않으면 서버를 띄우지 않는다', () => {
+    const previous = 'old-pepper-value-for-tests-0123456789';
+    const rotated = { ...baseEnv, SERVER_PEPPER_PREVIOUS: `1:${previous}` };
+
+    expect(() => loadEnv({ ...rotated, SERVER_PEPPER_VERSION: '1' })).toThrow(/SERVER_PEPPER/);
+    expect(loadEnv({ ...rotated, SERVER_PEPPER_VERSION: '2' }).SERVER_PEPPER_VERSION).toBe(2);
+    try {
+      loadEnv({ ...rotated, SERVER_PEPPER_VERSION: '1' });
+    } catch (error) {
+      expect(String(error)).not.toContain(previous);
+    }
+  });
+
+  it('이전 pepper 형식이 깨지면 기동할 때 알린다', () => {
+    expect(() => loadEnv({ ...baseEnv, SERVER_PEPPER_PREVIOUS: 'no-version' })).toThrow(
+      /SERVER_PEPPER_PREVIOUS/,
+    );
+  });
+
+  it('mock 모드에서는 인증서 경로가 빈 값이어도 되고 toss 모드에서는 거부한다', () => {
+    const blank = { ...baseEnv, AIT_MTLS_CERT_PATH: '', AIT_MTLS_KEY_PATH: '' };
+    expect(loadEnv({ ...blank, IDENTITY_PROVIDER: 'mock' }).IDENTITY_PROVIDER).toBe('mock');
+    expect(() => loadEnv({ ...blank, IDENTITY_PROVIDER: 'toss' })).toThrow(/AIT_MTLS_CERT_PATH/);
+  });
+
   it('운영에서 pepper 와 토큰 서명 키가 같으면 거부한다', () => {
     expect(() =>
       loadEnv({

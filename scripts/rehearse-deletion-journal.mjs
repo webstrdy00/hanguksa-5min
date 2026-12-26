@@ -299,8 +299,6 @@ try {
       const { insertAdmin, createQuestionPool } = await import('./src/db/test-helpers.ts');
       const reviewer = await insertAdmin(main);
       await createQuestionPool(main, reviewer, 6);
-      await main\`insert into feature_flags (key, enabled, description)
-        values ('daily_study', true, 'MOCK'), ('question_report', true, 'MOCK')\`;
       const app = await buildApp();
       try {
         const { token } = await issueAccessToken('${oldId}');
@@ -423,6 +421,32 @@ try {
       ),
       't',
     );
+  });
+  check('completedEvidencePreservedOnReplay', () => {
+    const evidence = () =>
+      JSON.parse(
+        query(
+          'source',
+          `select to_jsonb(j) from deletion_jobs j where subject_user_id = '${oldId}'`,
+        ),
+      );
+    const removed = (steps) => steps.reduce((sum, step) => sum + (step.removed ?? 0), 0);
+    const first = evidence();
+    assert.equal(first.status, 'completed');
+    assert.ok(removed(first.steps) > 0);
+    service('source', 'await replayDeletionJournal(); await replayDeletionJournal();');
+    assert.deepEqual(evidence(), first);
+    // 파기를 마친 사용자의 행이 되살아났으면 다시 지우고, 최초 기록 뒤에 덧붙인다.
+    fixture('source', oldId);
+    service('source', 'await replayDeletionJournal();');
+    absent('source', oldId);
+    const reapplied = evidence();
+    assert.equal(reapplied.status, 'completed');
+    assert.equal(reapplied.started_at, first.started_at);
+    assert.equal(reapplied.completed_at, first.completed_at);
+    assert.deepEqual(reapplied.steps.slice(0, first.steps.length), first.steps);
+    // users 1행 + notification_consents 1행
+    assert.equal(removed(reapplied.steps.slice(first.steps.length)), 2);
   });
   check('journalOnlyIntentReplay', () => {
     const id = randomUUID();
@@ -663,6 +687,12 @@ try {
       const [before] = await main\`select count(*)::int as count from users where id = '${oldId}'\`;
       assert.equal(before.count, 1);
       await boot(process.env.DELETION_JOURNAL_ID, true);
+      // 재배포·재시작이 이미 끝난 파기 기록을 바꾸면 안 된다.
+      const evidence = () => main\`select * from deletion_jobs order by id\`;
+      const recorded = await evidence();
+      assert.ok(recorded.length > 0 && recorded.every((job) => job.status === 'completed'));
+      await boot(process.env.DELETION_JOURNAL_ID, true);
+      assert.deepEqual([...(await evidence())], [...recorded]);
     `,
     );
     absent('startup_restore', oldId);

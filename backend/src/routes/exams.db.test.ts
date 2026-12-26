@@ -565,4 +565,60 @@ describe('PATCH /admin/v1/exams/:id — E2E P0: 재배포 없이 D-day 갱신', 
 
     expect(response.statusCode).toBe(404);
   });
+
+  it.each(['2026-02-30', '2026-13-01'])('달력에 없는 시험일 %s 은 400 이다', async (examDate) => {
+    const examId = await seedExam(80, kstDatePlus(62));
+    const headers = { authorization: `Bearer ${await adminToken()}` };
+
+    const created = await app.inject({
+      method: 'POST',
+      url: '/admin/v1/exams',
+      headers: { ...headers, 'idempotency-key': `bad-${examDate}` },
+      payload: {
+        type: 'advanced',
+        round: 81,
+        examDate,
+        sourceUrl: 'https://www.historyexam.go.kr/',
+      },
+    });
+    const patched = await app.inject({
+      method: 'PATCH',
+      url: `/admin/v1/exams/${examId}`,
+      headers,
+      payload: { examDate, changeReason: '테스트' },
+    });
+
+    expect([created.statusCode, patched.statusCode]).toEqual([400, 400]);
+  });
+
+  it('동시에 수정해도 감사 기록의 이전 값이 실제 직전 값이다', async () => {
+    const examId = await seedExam(80, kstDatePlus(62));
+    const admin = await adminToken();
+
+    await Promise.all(
+      [30, 31, 32, 33].map((days) =>
+        app.inject({
+          method: 'PATCH',
+          url: `/admin/v1/exams/${examId}`,
+          headers: { authorization: `Bearer ${admin}` },
+          payload: { examDate: kstDatePlus(days), changeReason: `D+${days}` },
+        }),
+      ),
+    );
+
+    const audits = await sql<{ before: string; after: string }[]>`
+      select before_state->>'examDate' as before, after_state->>'examDate' as after
+      from exam_schedule_audits
+    `;
+    expect(audits).toHaveLength(4);
+    // 처음 날짜에서 시작해 이전 값을 따라가면 모든 기록이 한 줄로 이어진다.
+    const nextOf = new Map(audits.map((row) => [row.before, row.after]));
+    expect(nextOf.size).toBe(4);
+    let current = kstDatePlus(62);
+    for (let step = 0; step < 4; step += 1) current = nextOf.get(current)!;
+    const [exam] = await sql<{ exam_date: string }[]>`
+      select exam_date::text as exam_date from exam_schedules where id = ${examId}
+    `;
+    expect(exam?.exam_date).toBe(current);
+  });
 });

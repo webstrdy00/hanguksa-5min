@@ -1,5 +1,6 @@
 import process from 'node:process';
 import { z } from 'zod';
+import { hasPepperVersionConflict, parsePreviousPeppers } from '../auth/peppers.ts';
 import { parseProxyCidrs } from '../http/trust-proxy.ts';
 
 /**
@@ -84,13 +85,11 @@ const envSchema = z.object({
   AIT_MTLS_CERT_PATH: z
     .string()
     .trim()
-    .min(1)
     .optional()
     .transform((v) => (v === '' ? undefined : v)),
   AIT_MTLS_KEY_PATH: z
     .string()
     .trim()
-    .min(1)
     .optional()
     .transform((v) => (v === '' ? undefined : v)),
   /** 검증 API 타임아웃. 초과하면 재시도 없이 503 으로 안전 실패한다. */
@@ -185,6 +184,21 @@ const envSchemaWithRules = envSchema.superRefine((value, ctx) => {
       path: ['INTERNAL_TOKEN_SECRET'],
       message: 'pepper 와 토큰 서명 키는 서로 달라야 해요.',
     });
+  }
+
+  // pepper 를 바꾸면서 버전을 올리지 않으면 기존 사용자를 찾지 못한다. 접속 전에 기동을 막는다.
+  let pepperProblem: string | null = null;
+  try {
+    const current = { version: value.SERVER_PEPPER_VERSION, secret: value.SERVER_PEPPER };
+    if (hasPepperVersionConflict(current, parsePreviousPeppers(value.SERVER_PEPPER_PREVIOUS))) {
+      pepperProblem =
+        '같은 버전 번호에 서로 다른 pepper 가 있어요. 새 pepper 는 버전을 올려주세요.';
+    }
+  } catch {
+    pepperProblem = '`버전:시크릿` 을 쉼표로 이어 붙인 형식이어야 해요.';
+  }
+  if (pepperProblem != null) {
+    ctx.addIssue({ code: 'custom', path: ['SERVER_PEPPER_PREVIOUS'], message: pepperProblem });
   }
 
   // 빠뜨리면 Render 뒤의 모든 사용자가 프록시 주소 하나로 묶여 IP 레이트리밋이 전체 차단으로 바뀐다.

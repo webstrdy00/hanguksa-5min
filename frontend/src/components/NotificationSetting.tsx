@@ -74,7 +74,12 @@ export function NotificationSetting(): JSX.Element {
     );
   }
 
-  const agreed = consent?.functionalAgreed === true;
+  // 동의 여부를 모르면 '꺼짐'이라고 하지 않는다.
+  if (consent == null) {
+    return <ErrorState error={error} onRetry={() => void load()} />;
+  }
+
+  const agreed = consent.functionalAgreed;
   const noteStyle = {
     margin: 0,
     padding: 14,

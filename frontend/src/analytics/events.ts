@@ -13,7 +13,8 @@ import { Analytics } from '@apps-in-toss/web-framework';
  *   활성 지표 = 7일 재방문
  *   대표 전환 = complete_daily_study
  *   보조 전환 = complete_review, complete_notification_agreed
- *   운영     = question_report, voided_question_seen, schedule_changed
+ *   운영     = question_report(새로 접수된 제보), voided_question_seen,
+ *             schedule_changed(목표 회차의 일정이 바뀌거나 취소된 것을 홈에서 봄)
  *
  * 해석 경계 (#14, 2026-10-05 사용자 결정):
  *   - complete_daily_study는 서버 완료를 뜻하며 전 문항 무효인 날도 포함한다.

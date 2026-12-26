@@ -12,8 +12,16 @@ import {
   type MasteryAggregate,
   type ProgressView,
 } from '../domain/mastery.ts';
+import { currentStreakDays } from '../domain/streak.ts';
 import { AppError } from '../http/errors.ts';
-import { addDays, startOfKstDay, toStudyDate, type StudyDate } from '../lib/kst.ts';
+import {
+  addDays,
+  assertStudyDate,
+  startOfKstDay,
+  toStudyDate,
+  type StudyDate,
+} from '../lib/kst.ts';
+import { findCarriedOverSessionId } from './study-session.ts';
 
 /**
  * 학습현황 (08 §2 GET /v1/progress, 02 UX 학습현황 화면).
@@ -67,12 +75,19 @@ export async function loadProgress(userId: string, now: Date): Promise<ProgressR
     .from(users)
     .where(eq(users.id, userId))
     .limit(1);
+  const lastStreakDate =
+    profile?.lastStreakDate == null ? null : assertStudyDate(profile.lastStreakDate);
+  const canFinishYesterday = (await findCarriedOverSessionId(userId, now, 'daily')) != null;
 
   return {
     ...view,
     streak: {
-      days: profile?.streakDays ?? 0,
-      lastStreakDate: profile?.lastStreakDate ?? null,
+      days: currentStreakDays(
+        { streakDays: profile?.streakDays ?? 0, lastStreakDate },
+        now,
+        canFinishYesterday,
+      ),
+      lastStreakDate,
     },
     recentDays: await loadRecentDays(userId, now),
   };

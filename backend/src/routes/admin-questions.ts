@@ -22,6 +22,7 @@ import {
   replay,
 } from '../http/idempotency.ts';
 import type { AppInstance } from '../http/types.ts';
+import { isStudyDate } from '../lib/kst.ts';
 import { writeAuditLog } from '../services/audit.ts';
 import { enqueueMasteryRecalc } from '../services/mastery-jobs.ts';
 import type { AuditAction } from '../db/schema/enums.ts';
@@ -68,7 +69,7 @@ const revisionContentSchema = z
       .optional(),
     sourceAccessedAt: z
       .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .refine(isStudyDate, '달력에 있는 날짜(YYYY-MM-DD)가 필요해요.')
       .optional(),
     rightsType: z.enum(RIGHTS_TYPES).optional(),
     rightsNote: z.string().max(500).optional(),
@@ -207,10 +208,11 @@ export function registerAdminQuestionRoutes(app: AppInstance): void {
             detail: { questionId: question.id, revision: 1, era: parsed.data.era },
           });
 
-          return { questionId: question.id, revisionId: revision?.id, revision: 1 };
+          const body = { questionId: question.id, revisionId: revision?.id, revision: 1 };
+          await completeIdempotentRequest(tx, request, { status: 201, body });
+          return body;
         });
 
-        await completeIdempotentRequest(request, { status: 201, body: created });
         return await reply.status(201).send(created);
       } catch (error) {
         await abortIdempotentRequest(request);
@@ -250,11 +252,13 @@ export function registerAdminQuestionRoutes(app: AppInstance): void {
             .select({ id: questions.id })
             .from(questions)
             .where(eq(questions.id, params.data.id))
-            .limit(1);
+            .limit(1)
+            .for('update');
 
           if (question == null) return null;
 
           // revision 번호는 서버가 정한다. 요청값을 신뢰하지 않는다.
+          // 문항 행을 잠가 두어 동시에 들어온 요청이 같은 번호를 계산하지 않는다.
           const [current] = await tx
             .select({ maxRevision: max(questionRevisions.revision) })
             .from(questionRevisions)
@@ -275,12 +279,13 @@ export function registerAdminQuestionRoutes(app: AppInstance): void {
             detail: { questionId: question.id, revision },
           });
 
-          return { questionId: question.id, revisionId: inserted?.id, revision };
+          const body = { questionId: question.id, revisionId: inserted?.id, revision };
+          await completeIdempotentRequest(tx, request, { status: 201, body });
+          return body;
         });
 
         if (created == null) throw new AppError('NOT_FOUND');
 
-        await completeIdempotentRequest(request, { status: 201, body: created });
         return await reply.status(201).send(created);
       } catch (error) {
         await abortIdempotentRequest(request);
@@ -318,6 +323,23 @@ export function registerAdminQuestionRoutes(app: AppInstance): void {
       }
 
       const result = await db.transaction(async (tx) => {
+        // 한 문항의 상태 전이를 canonical question 행 잠금으로 직렬화한다.
+        // 잠그지 않으면 동시에 들어온 retire 가 void 를 덮어쓰고, 발행 둘이 partial unique 에 걸린다.
+        // 잠금 순서는 답안 제출과 같은 문항 → revision 이다.
+        await tx
+          .select({ id: questions.id })
+          .from(questions)
+          .where(
+            eq(
+              questions.id,
+              tx
+                .select({ questionId: questionRevisions.questionId })
+                .from(questionRevisions)
+                .where(eq(questionRevisions.id, params.data.id)),
+            ),
+          )
+          .for('update');
+
         const [current] = await tx
           .select()
           .from(questionRevisions)
@@ -333,14 +355,6 @@ export function registerAdminQuestionRoutes(app: AppInstance): void {
         }
 
         if (target === 'published') {
-          // 같은 문항을 두 관리자가 동시에 발행하면 partial unique 인덱스에 걸린다.
-          // canonical question 행을 잠가 발행을 직렬화한다. 나중 요청이 앞 발행본을 정상적으로 내린다.
-          await tx
-            .select({ id: questions.id })
-            .from(questions)
-            .where(eq(questions.id, current.questionId))
-            .for('update');
-
           const missing = missingPublishRequirements({
             sourceRefs: current.sourceRefs,
             sourceAccessedAt: current.sourceAccessedAt,
@@ -354,7 +368,7 @@ export function registerAdminQuestionRoutes(app: AppInstance): void {
           }
 
           // 한 문항에 published 는 하나뿐이다. 기존 발행본을 같은 트랜잭션에서 내린다.
-          await tx
+          const replaced = await tx
             .update(questionRevisions)
             .set({
               status: 'retired',
@@ -366,7 +380,24 @@ export function registerAdminQuestionRoutes(app: AppInstance): void {
                 eq(questionRevisions.questionId, current.questionId),
                 eq(questionRevisions.status, 'published'),
               ),
-            );
+            )
+            .returning({ id: questionRevisions.id, revision: questionRevisions.revision });
+
+          for (const row of replaced) {
+            await writeAuditLog(tx, {
+              actorAdminId: admin.id,
+              action: 'retire_question',
+              targetType: 'question_revision',
+              targetId: row.id,
+              detail: {
+                questionId: current.questionId,
+                revision: row.revision,
+                from: 'published',
+                to: 'retired',
+                replacedByRevision: current.revision,
+              },
+            });
+          }
         }
 
         const patch: Record<string, unknown> = {
@@ -402,8 +433,6 @@ export function registerAdminQuestionRoutes(app: AppInstance): void {
           });
         }
 
-        // void 는 사용자 통계에 영향을 준다. 재계산 작업을 같은 트랜잭션에서 남긴다 (07 §9).
-        // 동기 재계산은 하지 않는다. 그 문항을 푼 사용자가 많을 수 있다.
         const action = AUDIT_BY_STATUS[target];
         if (action != null) {
           await writeAuditLog(tx, {

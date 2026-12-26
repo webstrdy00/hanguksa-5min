@@ -513,6 +513,8 @@ describe('priority revision staged rollout (test-only MOCK approvals, not releas
       { action: 'approve_question', actor_admin_id: mockReviewer.id, count: 14 },
       { action: 'create_revision', actor_admin_id: mockEditor.id, count: 14 },
       { action: 'publish_question', actor_admin_id: mockEditor.id, count: 14 },
+      // 새 revision 발행으로 교체된 이전 발행본의 retire 도 감사 로그에 남는다.
+      { action: 'retire_question', actor_admin_id: mockEditor.id, count: 14 },
       { action: 'submit_question_review', actor_admin_id: mockReviewer.id, count: 14 },
     ]);
 

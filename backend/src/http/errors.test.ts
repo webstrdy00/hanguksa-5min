@@ -65,6 +65,12 @@ describe('sanitizeDetails (PII/UGC 차단)', () => {
     expect(result).toEqual({ ok: 1 });
   });
 
+  it('푼 문항 수(answered)는 남기고 답안 키는 지운다', () => {
+    expect(
+      sanitizeDetails({ required: 5, answered: 3, answer: 2, answeredAnswerText: 'x' }),
+    ).toEqual({ required: 5, answered: 3 });
+  });
+
   it('긴 문자열을 잘라낸다', () => {
     const long = 'ㄱ'.repeat(500);
     const result = sanitizeDetails({ note: long }) as { note: string };

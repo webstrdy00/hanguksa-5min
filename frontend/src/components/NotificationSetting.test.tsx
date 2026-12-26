@@ -123,3 +123,21 @@ it('동의를 거절해도 기록만 하고 전환 지표는 남기지 않는다
   expect(screen.getByText('꺼짐')).toBeTruthy();
   expect(analytics.log).not.toHaveBeenCalled();
 });
+
+it('동의 상태를 불러오지 못하면 꺼짐으로 단정하지 않고 다시 시도하게 한다', async () => {
+  let fail = true;
+  vi.stubGlobal('fetch', () =>
+    Promise.resolve(
+      fail ? new Response(null, { status: 503 }) : Response.json({ consent: ON_CONSENT }),
+    ),
+  );
+  await renderSetting('hanguksa5min-MOCK-daily');
+
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(screen.queryByText('꺼짐')).toBeNull();
+  expect(screen.queryByRole('button', { name: '알림 받기' })).toBeNull();
+
+  fail = false;
+  await userEvent.click(screen.getByRole('button', { name: /다시 시도|새로고침/ }));
+  expect(await screen.findByText('동의했어요')).toBeTruthy();
+});

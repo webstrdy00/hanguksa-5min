@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { assertStudyDate } from '../lib/kst.ts';
-import { nextStreak } from './streak.ts';
+import { currentStreakDays, nextStreak } from './streak.ts';
 
 const d = assertStudyDate;
 
@@ -44,5 +44,22 @@ describe('nextStreak (AGENTS.md §9 #4: 전날 미완료 시 리셋, 유예 없�
     expect(nextStreak({ streakDays: 9, lastStreakDate: d('2026-12-31') }, d('2027-01-01'))).toEqual(
       { streakDays: 10, lastStreakDate: '2027-01-01' },
     );
+  });
+});
+
+describe('currentStreakDays (이미 끊긴 기록은 0일로 보여준다)', () => {
+  // 2026-08-18 00:30 KST
+  const now = new Date('2026-08-17T15:30:00Z');
+
+  it.each([
+    { last: null, open: false, days: 0 },
+    { last: '2026-08-18', open: false, days: 10 },
+    { last: '2026-08-17', open: false, days: 10 },
+    { last: '2026-08-16', open: false, days: 0 },
+    { last: '2026-08-16', open: true, days: 10 },
+    { last: '2026-08-15', open: true, days: 0 },
+  ])('마지막 완료 $last, 전날 세션 이어 풀기 $open → $days일', ({ last, open, days }) => {
+    const state = { streakDays: 10, lastStreakDate: last == null ? null : d(last) };
+    expect(currentStreakDays(state, now, open)).toBe(days);
   });
 });

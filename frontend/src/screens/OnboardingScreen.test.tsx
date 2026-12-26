@@ -139,6 +139,10 @@ it('목표 변경은 지금 목표를 미리 골라 두고 바꾼 것만 저장�
   expect(await screen.findByRole('heading', { name: '목표를 바꿀 수 있어요' })).toBeTruthy();
   expect(screen.getByRole<HTMLInputElement>('radio', { name: /심화 2급/ }).checked).toBe(true);
   expect(screen.getByRole<HTMLInputElement>('radio', { name: /제82회 심화/ }).checked).toBe(true);
+  // 3급은 9급 공채 한국사 대체 기준이라는 것을 고를 때 바로 알 수 있다.
+  expect(
+    screen.getByRole('radio', { name: /심화 3급\s*9급 공채 한국사 대체 기준이에요/ }),
+  ).toBeTruthy();
 
   await userEvent.click(screen.getByRole('radio', { name: /심화 3급/ }));
   await userEvent.click(screen.getByRole('button', { name: '목표 저장하기' }));

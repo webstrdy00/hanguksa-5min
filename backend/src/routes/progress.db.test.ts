@@ -226,6 +226,78 @@ describe('GET /v1/progress', () => {
   });
 });
 
+describe('연속 학습 표시 (AGENTS.md §9 #4)', () => {
+  async function at(instant: string): Promise<void> {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(instant));
+    await refreshToken();
+  }
+
+  async function finishToday(): Promise<{ streak: { days: number } }> {
+    const session = await startToday();
+    for (const item of session.items) {
+      await answer(session.session.id, item.questionRevisionId, 0);
+    }
+    const response = await app.inject({
+      method: 'POST',
+      url: `/v1/sessions/${session.session.id}/complete`,
+      headers: auth(),
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json<{ streak: { days: number } }>();
+  }
+
+  async function shownDays(): Promise<number> {
+    return (await loadProgressBody()).streak.days;
+  }
+
+  beforeEach(async () => {
+    await seedQuestions('goryeo', 'politics', 12);
+    // 8/15, 8/16 이틀 연속 학습
+    await at('2026-08-15T05:00:00Z');
+    await finishToday();
+    await at('2026-08-16T05:00:00Z');
+    await finishToday();
+  });
+
+  it('어제까지 마쳤으면 오늘 학습 전에도 이어진 일수를 보여준다', async () => {
+    await at('2026-08-17T14:59:00Z'); // 8/17 23:59 KST
+    expect(await shownDays()).toBe(2);
+  });
+
+  it('며칠 쉬면 0일로 보이고 다시 마치면 1일부터 센다', async () => {
+    await at('2026-08-19T05:00:00Z');
+    expect(await shownDays()).toBe(0);
+    expect((await finishToday()).streak.days).toBe(1);
+    expect(await shownDays()).toBe(1);
+  });
+
+  it('어제 학습을 시작하지 않았으면 자정이 지나자마자 0일이다', async () => {
+    await at('2026-08-17T15:30:00Z'); // 8/18 00:30 KST
+    expect(await shownDays()).toBe(0);
+  });
+
+  it('유예창에 어제 학습을 이어 풀 수 있으면 일수를 유지하고, 01:00 이 지나면 0일이다', async () => {
+    await at('2026-08-17T14:59:00Z'); // 8/17 23:59 KST
+    const session = await startToday();
+    await answer(session.session.id, session.items[0]!.questionRevisionId, 0);
+
+    await at('2026-08-17T15:59:59Z'); // 8/18 00:59:59 KST
+    expect(await shownDays()).toBe(2);
+
+    await at('2026-08-17T16:00:00Z'); // 8/18 01:00 KST
+    expect(await shownDays()).toBe(0);
+  });
+
+  it('유예창에 어제 학습을 마치면 하루 늘어난 일수를 보여준다', async () => {
+    await at('2026-08-17T14:59:00Z');
+    await startToday();
+    await at('2026-08-17T15:30:00Z');
+    expect((await finishToday()).streak.days).toBe(3);
+    expect(await shownDays()).toBe(3);
+  });
+});
+
 describe('취약 시대 판정', () => {
   it('정답률이 낮은 시대를 취약으로 표시한다', async () => {
     await seedQuestions('goryeo', 'politics', 6);

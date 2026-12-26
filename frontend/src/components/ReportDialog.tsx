@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { trackOperational } from '../analytics/events.ts';
 import { useReportQuestion } from '../api/hooks.ts';
 import { REPORT_REASONS, REPORT_REASON_LABELS, type ReportReason } from '../api/types.ts';
 import { colors } from '../theme.ts';
@@ -30,7 +31,13 @@ export function ReportDialog({
         reason,
         ...(detail.trim().length > 0 ? { detail: detail.trim() } : {}),
       },
-      { onSuccess: () => setDone(true) },
+      {
+        onSuccess: ({ merged }) => {
+          setDone(true);
+          // 이미 접수된 신고에 합쳐진 것은 세지 않는다. 보충 설명은 보내지 않는다 (07 §7).
+          if (!merged) trackOperational('question_report', { reason });
+        },
+      },
     );
   };
 
@@ -117,7 +124,8 @@ export function ReportDialog({
           {report.isError && <ErrorState error={report.error} />}
 
           <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-            <ActionButton variant="secondary" onClick={onClose}>
+            {/* 보내는 중에 닫으면 실패해도 알 수 없다. 배경 탭·Escape 와 같은 규칙을 쓴다. */}
+            <ActionButton variant="secondary" onClick={onClose} disabled={report.isPending}>
               닫기
             </ActionButton>
             <ActionButton

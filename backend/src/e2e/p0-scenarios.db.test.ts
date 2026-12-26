@@ -287,26 +287,28 @@ describe('P0-3. 문항 revision 수정 후에도 과거 세션 결과 불변', (
         rightsType: 'self_created',
       },
     });
+    expect(created.statusCode).toBe(201);
     const newRevisionId = created.json<{ revisionId: string }>().revisionId;
 
-    await app.inject({
-      method: 'PATCH',
-      url: `/admin/v1/revisions/${newRevisionId}/status`,
-      headers: bearer(adminToken),
-      payload: { status: 'review' },
-    });
-    await app.inject({
-      method: 'PATCH',
-      url: `/admin/v1/revisions/${newRevisionId}/status`,
-      headers: bearer(adminToken),
-      payload: { status: 'approved' },
-    });
-    await app.inject({
-      method: 'PATCH',
-      url: `/admin/v1/revisions/${newRevisionId}/status`,
-      headers: bearer(adminToken),
-      payload: { status: 'published' },
-    });
+    for (const status of ['review', 'approved', 'published']) {
+      const patched = await app.inject({
+        method: 'PATCH',
+        url: `/admin/v1/revisions/${newRevisionId}/status`,
+        headers: bearer(adminToken),
+        payload: { status },
+      });
+      expect(patched.statusCode).toBe(200);
+    }
+    // 새 revision 이 실제로 발행되고 옛 revision 이 내려간 상태에서 비교해야 의미가 있다.
+    const statuses = await sql<{ id: string; status: string }[]>`
+      select id, status from question_revisions where question_id = ${question!.question_id}
+    `;
+    expect(new Map(statuses.map((row) => [row.id, row.status]))).toEqual(
+      new Map([
+        [targetRevision, 'retired'],
+        [newRevisionId, 'published'],
+      ]),
+    );
 
     // Then: 과거 세션은 원래 revision 을 그대로 보여준다
     const replayed = await startSession(token);

@@ -158,7 +158,10 @@ export function ErrorState({
   );
 }
 
-/** 로딩·오류·빈 상태를 한 번에 다루는 경계. 화면마다 반복하지 않는다. */
+/**
+ * 로딩·오류·빈 상태를 한 번에 다루는 경계. 화면마다 반복하지 않는다.
+ * 이미 받은 데이터가 있으면 자동 재조회가 실패해도 보던 내용을 치우지 않는다.
+ */
 export function AsyncBoundary<T>({
   query,
   loadingLabel,
@@ -177,7 +180,7 @@ export function AsyncBoundary<T>({
   children: (data: T) => ReactNode;
 }): JSX.Element {
   if (query.isPending) return <LoadingState label={loadingLabel} />;
-  if (query.isError) {
+  if (query.isError && query.data === undefined) {
     return (
       <ErrorState
         error={query.error}

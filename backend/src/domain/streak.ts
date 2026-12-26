@@ -1,4 +1,4 @@
-import { addDays, type StudyDate } from '../lib/kst.ts';
+import { addDays, toStudyDate, type StudyDate } from '../lib/kst.ts';
 
 /**
  * 연속 학습일 계산 (AGENTS.md §9 #4, 2026-08-17 확정).
@@ -34,4 +34,20 @@ export function nextStreak(current: StreakState, completedStudyDate: StudyDate):
   }
 
   return { streakDays: 1, lastStreakDate: completedStudyDate };
+}
+
+/**
+ * 지금 보여 줄 연속 학습일. 저장값은 완료할 때만 바뀌므로 이미 끊긴 기록은 여기서 0 으로 읽는다.
+ *
+ * 어제까지 마쳤으면 오늘 이어 갈 수 있다. 유예창에 전날 세션을 아직 마칠 수 있으면
+ * (canFinishYesterday) 그저께까지 마친 기록도 끊기지 않은 것이다 (09 §1).
+ */
+export function currentStreakDays(
+  { streakDays, lastStreakDate }: StreakState,
+  now: Date,
+  canFinishYesterday: boolean,
+): number {
+  if (lastStreakDate == null) return 0;
+  const oldestAlive = addDays(toStudyDate(now), canFinishYesterday ? -2 : -1);
+  return lastStreakDate >= oldestAlive ? streakDays : 0;
 }

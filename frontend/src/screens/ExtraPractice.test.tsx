@@ -233,6 +233,53 @@ describe('오늘 결과에서 추가 연습 시작', () => {
     );
     await waitFor(() => expect(screen.queryByRole('button', { name: /5문제 더 풀기/ })).toBeNull());
   });
+
+  it('실패한 뒤 다시 시도를 누르면 요청을 다시 보낸다', async () => {
+    let attempts = 0;
+    routeFetch({
+      'POST /v1/study/today': () => Response.json(makeSession(0, true)),
+      'GET /v1/study/practice': () => Response.json(status()),
+      'POST /v1/study/practice': () => {
+        attempts += 1;
+        return attempts === 1
+          ? Response.json(
+              { code: 'DEPENDENCY_UNAVAILABLE', message: 'MOCK', requestId: 'r', retryable: true },
+              { status: 503 },
+            )
+          : Response.json(status({ startedRounds: 1, current: makeSession(1, false, false) }));
+      },
+    });
+    renderAt('/result');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '5문제 더 풀기 (남은 2회)' }));
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }));
+
+    await screen.findByText('MOCK 문항 1-0');
+    expect(attempts).toBe(2);
+  });
+
+  it('응답을 기다리다 다른 화면으로 옮기면 추가 연습으로 끌고 오지 않는다', async () => {
+    let resolveStart!: (response: Response) => void;
+    routeFetch({
+      'POST /v1/study/today': () => Response.json(makeSession(0, true)),
+      'GET /v1/study/practice': () => Response.json(status()),
+      'POST /v1/study/practice': () =>
+        new Promise<Response>((resolve) => {
+          resolveStart = resolve;
+        }),
+    });
+    renderAt('/result');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '5문제 더 풀기 (남은 2회)' }));
+    await user.click(screen.getByRole('button', { name: '오답노트' }));
+    await screen.findByText('MOCK 오답노트');
+
+    resolveStart(
+      Response.json(status({ startedRounds: 1, current: makeSession(1, false, false) })),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText('MOCK 오답노트')).toBeTruthy();
+  });
 });
 
 describe('추가 연습 화면', () => {
@@ -319,8 +366,56 @@ describe('홈', () => {
     });
   }
 
+  /** 서버가 오늘 학습을 시작하기 전에 주는 현황 */
+  function notStarted(overrides: Partial<PracticeStatus> = {}): PracticeStatus {
+    return status({
+      dailyCompleted: false,
+      daily: {
+        started: false,
+        carriedOver: false,
+        completed: false,
+        answeredCount: 0,
+        validCount: 0,
+        yesterdayClosed: false,
+      },
+      ...overrides,
+    });
+  }
+
+  it.each([
+    ['changed', true],
+    ['cancelled', true],
+    ['scheduled', false],
+  ])('목표 회차가 %s 이면 일정 변경 노출 지표 전송은 %s 다', async (examStatus, sent) => {
+    routeFetch({
+      'GET /v1/exams': () =>
+        Response.json({
+          ...exams,
+          goal: {
+            ...exams.goal,
+            needsReselection: sent,
+            exam: { ...exams.goal.exam, status: examStatus },
+          },
+        }),
+      'GET /v1/progress': () => Response.json(progress),
+      'GET /v1/corrections': () => Response.json({ corrections: [] }),
+      'GET /v1/study/practice': () => Response.json(notStarted()),
+    });
+    renderAt('/');
+
+    await screen.findByRole('button', { name: sent ? '목표 다시 고르기' : '오늘 5문제 풀기' });
+    const events = analytics.log.mock.calls.filter(
+      ([event]) => (event as { log_name: string }).log_name === 'schedule_changed',
+    );
+    expect(events).toEqual(
+      sent
+        ? [[{ log_name: 'schedule_changed', log_type: 'event', params: { status: examStatus } }]]
+        : [],
+    );
+  });
+
   it('오늘 학습 전에는 오늘 5문제 풀기만 보여준다', async () => {
-    homeRoutes(status({ dailyCompleted: false }));
+    homeRoutes(notStarted());
     renderAt('/');
 
     await screen.findByRole('button', { name: '오늘 5문제 풀기' });
@@ -340,7 +435,7 @@ describe('홈', () => {
         }),
       'GET /v1/progress': () => Response.json(progress),
       'GET /v1/corrections': () => Response.json({ corrections: [] }),
-      'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+      'GET /v1/study/practice': () => Response.json(notStarted()),
     });
     renderAt('/');
 
@@ -368,6 +463,21 @@ describe('홈', () => {
       .setup()
       .click(await screen.findByRole('button', { name: '추가 연습 이어서 풀기' }));
 
+    await screen.findByText('MOCK 문항 1-0');
+  });
+
+  it('자정 유예창에 어제 추가 연습이 남아 있어도 오늘 학습을 완료로 표시하지 않는다', async () => {
+    // 현황의 기준 날짜는 어제라 dailyCompleted 가 true 지만, 새 날 학습은 시작 전이다.
+    homeRoutes(
+      notStarted({ dailyCompleted: true, startedRounds: 1, current: makeSession(1, false, false) }),
+    );
+    renderAt('/');
+
+    await screen.findByRole('button', { name: '오늘 5문제 풀기' });
+    expect(screen.queryByText('오늘 학습 완료')).toBeNull();
+    expect(screen.queryByRole('button', { name: '오늘 결과 보기' })).toBeNull();
+    // 01:00 까지는 어제 회차도 마칠 수 있으니 이어 푸는 길을 남긴다 (09 §1).
+    await userEvent.setup().click(screen.getByRole('button', { name: '추가 연습 이어서 풀기' }));
     await screen.findByText('MOCK 문항 1-0');
   });
 
@@ -472,7 +582,7 @@ describe('홈', () => {
           }),
         'GET /v1/progress': () => Response.json(progress),
         'GET /v1/corrections': () => Response.json({ corrections: [] }),
-        'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+        'GET /v1/study/practice': () => Response.json(notStarted()),
       });
       renderAt('/');
 
@@ -525,7 +635,7 @@ describe('홈', () => {
           }),
         'GET /v1/progress': () => Response.json(progress),
         'GET /v1/corrections': () => Response.json({ corrections: [] }),
-        'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+        'GET /v1/study/practice': () => Response.json(notStarted()),
       });
       renderAt('/');
 
@@ -540,6 +650,52 @@ describe('홈', () => {
       await screen.findByText('MOCK 오답노트');
     },
   );
+
+  it.each([
+    [1, false],
+    [2, false],
+    [3, true],
+  ] as const)(
+    '목표 심화 %i급이면 9급 공채 안내 표시 여부는 %s 이다',
+    async (targetGrade, shown) => {
+      routeFetch({
+        'GET /v1/exams': () => Response.json({ ...exams, goal: { ...exams.goal, targetGrade } }),
+        'GET /v1/progress': () => Response.json(progress),
+        'GET /v1/corrections': () => Response.json({ corrections: [] }),
+        'GET /v1/study/practice': () => Response.json(notStarted()),
+      });
+      renderAt('/');
+
+      await screen.findByRole('button', { name: '오늘 5문제 풀기' });
+      expect(screen.queryByRole('heading', { name: '9급 공채를 준비하고 있다면' }) != null).toBe(
+        shown,
+      );
+      expect(screen.queryByRole('button', { name: '공식 사이트에서 접수 일정 보기' }) != null).toBe(
+        shown,
+      );
+    },
+  );
+
+  it('목표 회차를 다시 골라야 하면 3급 목표여도 9급 공채 안내를 보여 주지 않는다', async () => {
+    routeFetch({
+      'GET /v1/exams': () =>
+        Response.json({
+          ...exams,
+          goal: {
+            targetGrade: 3,
+            needsReselection: true,
+            exam: { ...exams.goal.exam, dday: -1, selectable: false },
+          },
+        }),
+      'GET /v1/progress': () => Response.json(progress),
+      'GET /v1/corrections': () => Response.json({ corrections: [] }),
+      'GET /v1/study/practice': () => Response.json(notStarted()),
+    });
+    renderAt('/');
+
+    await screen.findByRole('button', { name: '목표 다시 고르기' });
+    expect(screen.queryByRole('heading', { name: '9급 공채를 준비하고 있다면' })).toBeNull();
+  });
 
   it('일정 조회가 실패하면 일정 없음과 구분해 알리고 기록·설정 링크는 남긴다', async () => {
     let examsFail = true;
@@ -558,7 +714,7 @@ describe('홈', () => {
           : Response.json(exams),
       'GET /v1/progress': () => Response.json(progress),
       'GET /v1/corrections': () => Response.json({ corrections: [] }),
-      'GET /v1/study/practice': () => Response.json(status({ dailyCompleted: false })),
+      'GET /v1/study/practice': () => Response.json(notStarted()),
     });
     renderAt('/');
 

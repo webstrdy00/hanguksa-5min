@@ -99,14 +99,6 @@ export function registerNotificationRoutes(app: AppInstance): void {
     const now = new Date();
     const isFunctional = parsed.data.channel === 'functional';
 
-    // 동의 시각은 동의했을 때만 남긴다. 거절이면 null 로 되돌린다.
-    const agreedAt = agreed ? now : null;
-    const pushTargetStatus = agreed ? 'active' : 'revoked';
-
-    const values = isFunctional
-      ? { functionalAgreed: agreed, functionalAgreedAt: agreedAt }
-      : { marketingAgreed: agreed, marketingAgreedAt: agreedAt };
-
     // 외부 삭제 잠금을 먼저 잡고 주 DB 커밋까지 유지한다.
     const [row] = await withLiveJournalSubject(user.id, async () =>
       db.transaction(async (tx) => {
@@ -122,6 +114,30 @@ export function registerNotificationRoutes(app: AppInstance): void {
         if (currentUser.identityStatus !== 'active') {
           throw new AppError('FORBIDDEN');
         }
+
+        // 사용자 행을 잠근 뒤라 같은 사용자의 동의 기록이 읽고 쓰는 사이에 바뀌지 않는다.
+        const [previous] = await tx
+          .select({
+            functionalAgreed: notificationConsents.functionalAgreed,
+            functionalAgreedAt: notificationConsents.functionalAgreedAt,
+            marketingAgreed: notificationConsents.marketingAgreed,
+            marketingAgreedAt: notificationConsents.marketingAgreedAt,
+          })
+          .from(notificationConsents)
+          .where(eq(notificationConsents.userId, user.id));
+
+        // 동의 시각은 처음 동의한 때다. 이미 동의한 사용자의 재요청으로 바꾸지 않고, 거절이면 지운다.
+        const previousAgreedAt = isFunctional
+          ? previous?.functionalAgreedAt
+          : previous?.marketingAgreedAt;
+        const agreedAt = agreed ? (previousAgreedAt ?? now) : null;
+        const values = isFunctional
+          ? { functionalAgreed: agreed, functionalAgreedAt: agreedAt }
+          : { marketingAgreed: agreed, marketingAgreedAt: agreedAt };
+        // 발송 대상 상태는 두 채널이 함께 쓴다. 하나라도 동의가 남아 있으면 대상이다.
+        const otherAgreed =
+          (isFunctional ? previous?.marketingAgreed : previous?.functionalAgreed) === true;
+        const pushTargetStatus = agreed || otherAgreed ? 'active' : 'revoked';
 
         return await tx
           .insert(notificationConsents)

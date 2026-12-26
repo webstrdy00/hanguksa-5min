@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
+import { questionByNumber } from './question-number.ts';
 
 /**
  * 해설 교체 (04 §5 품질 기준).
@@ -9,7 +10,7 @@ import process from 'node:process';
  * 해설이 정답 문장을 그대로 되뇌면 학습 가치가 없다.
  * 왜 그것이 정답인지, 나머지가 왜 오답인지를 알려 주어야 한다.
  *
- * 교체맵 형식: { "<문항 인덱스>": "새 해설" }
+ * 교체맵 형식: { "<검수 시트의 문항 번호>": "새 해설" }
  *
  * 안전장치:
  *  - 교체 후에도 정답 문장을 그대로 담고 있으면 경고한다.
@@ -39,9 +40,7 @@ function main(): void {
   const stillRepeating: string[] = [];
 
   for (const [key, next] of Object.entries(replacements)) {
-    const index = Number(key);
-    const q = items[index];
-    if (q == null) throw new Error(`인덱스 ${key} 가 범위를 벗어났습니다.`);
+    const q = questionByNumber(items, key);
     if (next.length < 20) throw new Error(`#${key}: 해설이 너무 짧습니다(${next.length}자).`);
 
     q.explanation = next;
@@ -49,7 +48,7 @@ function main(): void {
 
     const answer = q.choices[q.correctIndex] ?? '';
     if (answer.length > 12 && next.includes(answer.slice(0, 12))) {
-      stillRepeating.push(`  #${index} 여전히 정답을 반복함`);
+      stillRepeating.push(`  #${key} 여전히 정답을 반복함`);
     }
   }
 

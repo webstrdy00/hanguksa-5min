@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { extractClaims, htmlToText } from './source-text.ts';
 
 /**
  * 출처 대조 사실 검증 (04 §3 ②③, 01 §8).
@@ -26,28 +28,6 @@ interface Question {
   [key: string]: unknown;
 }
 
-/*
- * 검증 대상은 **고유명사와 연도**만이다.
- *
- * 서술어("받아들이고", "세워", "폈다")는 문서마다 표현이 달라
- * 출처에 없는 게 당연하다. 이걸 세면 전부 오탐이 된다.
- * 사실 환각은 연도·인물·제도 이름에서 나므로 거기에만 집중한다.
- */
-const PREDICATE_ENDINGS =
-  /(다|고|서|며|으며|기|음|함|였|았|되|하|는|는다|습니다|입니다|했다|됐다|이다|한다|진다|난다|난|된|한|된다)$/;
-
-function extractClaims(text: string): string[] {
-  const years = [...text.matchAll(/\b(\d{3,4})년?\b/g)].map((m) => m[1]!);
-
-  const words = text
-    .replace(/[^가-홃0-9·]/g, ' ')
-    .split(/\s+/)
-    // 숫자가 섞인 제도명(6조, 12목, 22담로)과 2자 이상 명사만 남긴다.
-    .filter((t) => t.length >= 2 && !PREDICATE_ENDINGS.test(t));
-
-  return [...new Set([...years, ...words])];
-}
-
 /** 조사를 떼어 낸 어간 후보. "광종은" → "광종" */
 function stems(token: string): string[] {
   const out = [token];
@@ -59,14 +39,22 @@ function stems(token: string): string[] {
   return out;
 }
 
+/** 이보다 짧으면 본문을 받지 못한 것으로 본다. */
+const MIN_SOURCE_LENGTH = 200;
+
+/** 위키백과는 REST 요약 대신 전체 본문이 필요하다. 위키백과가 아니면 null. */
+function wikipediaExtractUrl(url: string): string | null {
+  const { hostname, pathname } = new URL(url);
+  if (!hostname.endsWith('.wikipedia.org') || !pathname.startsWith('/wiki/')) return null;
+  const title = decodeURIComponent(pathname.slice('/wiki/'.length));
+  return `https://${hostname}/w/api.php?action=query&prop=extracts&explaintext=1&format=json&redirects=1&titles=${encodeURIComponent(title)}`;
+}
+
 async function fetchSource(url: string, cacheDir: string): Promise<string> {
-  const key = Buffer.from(url).toString('base64url').slice(0, 100) + '.txt';
-  const file = path.join(cacheDir, key);
+  const file = path.join(cacheDir, `${createHash('sha256').update(url).digest('hex')}.txt`);
   if (existsSync(file)) return readFileSync(file, 'utf8');
 
-  // 위키백과는 REST 요약 대신 전체 본문이 필요하다.
-  const title = decodeURIComponent(url.split('/wiki/')[1] ?? '');
-  const api = `https://ko.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&redirects=1&titles=${encodeURIComponent(title)}`;
+  const extractUrl = wikipediaExtractUrl(url);
 
   /*
    * 위키미디어 API 는 연속 호출을 막는다.
@@ -75,7 +63,7 @@ async function fetchSource(url: string, cacheDir: string): Promise<string> {
    */
   let response: Response | null = null;
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    response = await fetch(api, {
+    response = await fetch(extractUrl ?? url, {
       signal: AbortSignal.timeout(20000),
       headers: {
         'user-agent':
@@ -87,15 +75,21 @@ async function fetchSource(url: string, cacheDir: string): Promise<string> {
     await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
   }
   if (response == null || !response.ok) throw new Error(`HTTP ${response?.status ?? 'none'}`);
-  const body = (await response.json()) as {
-    query?: { pages?: Record<string, { extract?: string }> };
-  };
-  const pages = body.query?.pages ?? {};
-  const text = Object.values(pages)
-    .map((p) => p.extract ?? '')
-    .join('\n');
 
-  writeFileSync(file, text, 'utf8');
+  let text: string;
+  if (extractUrl == null) {
+    text = htmlToText(await response.text());
+  } else {
+    const body = (await response.json()) as {
+      query?: { pages?: Record<string, { extract?: string }> };
+    };
+    text = Object.values(body.query?.pages ?? {})
+      .map((p) => p.extract ?? '')
+      .join('\n');
+  }
+
+  // 본문을 못 받은 결과를 저장하면 다음 실행도 계속 '본문 없음'이 된다.
+  if (text.length >= MIN_SOURCE_LENGTH) writeFileSync(file, text, 'utf8');
   // 연속 조회 사이에 간격을 둔다. 대량 수집으로 보이면 차단된다.
   await new Promise((r) => setTimeout(r, 1200));
   return text;
@@ -112,7 +106,7 @@ async function main(): Promise<void> {
   mkdirSync(cacheDir, { recursive: true });
   const items = JSON.parse(readFileSync(target, 'utf8')) as Question[];
 
-  const report: { index: number; prompt: string; missing: string[]; source: string }[] = [];
+  const report: { number: number; prompt: string; missing: string[]; source: string }[] = [];
   let fetched = 0;
 
   for (const [index, q] of items.entries()) {
@@ -125,7 +119,7 @@ async function main(): Promise<void> {
       fetched += 1;
     } catch {
       report.push({
-        index,
+        number: index + 1,
         prompt: q.prompt.slice(0, 30),
         missing: ['(출처 조회 실패)'],
         source: ref.url,
@@ -133,9 +127,9 @@ async function main(): Promise<void> {
       continue;
     }
 
-    if (source.length < 200) {
+    if (source.length < MIN_SOURCE_LENGTH) {
       report.push({
-        index,
+        number: index + 1,
         prompt: q.prompt.slice(0, 30),
         missing: ['(출처 본문 없음)'],
         source: ref.url,
@@ -160,7 +154,7 @@ async function main(): Promise<void> {
 
     if (suspicious) {
       report.push({
-        index,
+        number: index + 1,
         prompt: q.prompt.slice(0, 30),
         missing: [...missingYears.map((y) => `⚠연도 ${y}`), ...missingNouns].slice(0, 8),
         source: ref.url,
@@ -173,7 +167,7 @@ async function main(): Promise<void> {
   console.log(`\n[factcheck] ${items.length}문항 · 출처 조회 ${fetched}건`);
   console.log(`[factcheck] 사람 확인 필요: ${report.length}건\n`);
   for (const r of report) {
-    console.log(`  #${r.index} ${r.prompt}`);
+    console.log(`  #${r.number} ${r.prompt}`);
     console.log(`     출처에 없음: ${r.missing.join(', ')}`);
   }
 

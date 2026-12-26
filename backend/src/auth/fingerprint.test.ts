@@ -3,9 +3,9 @@ import {
   buildFingerprintCandidates,
   computeFingerprint,
   fingerprintEquals,
-  parsePreviousPeppers,
   revokedFingerprint,
 } from './fingerprint.ts';
+import { hasPepperVersionConflict, parsePreviousPeppers } from './peppers.ts';
 
 describe('computeFingerprint', () => {
   it('같은 입력에는 같은 값을, 다른 pepper 에는 다른 값을 만든다', () => {
@@ -77,5 +77,15 @@ describe('revokedFingerprint', () => {
 
     expect(a).not.toBe(b);
     expect(a.startsWith('revoked:')).toBe(true);
+  });
+});
+
+describe('hasPepperVersionConflict', () => {
+  it('같은 버전에 다른 시크릿이 있을 때만 충돌이다', () => {
+    const current = { version: 2, secret: 'new-pepper' };
+    expect(hasPepperVersionConflict(current, [{ version: 2, secret: 'old-pepper' }])).toBe(true);
+    expect(hasPepperVersionConflict(current, [{ version: 1, secret: 'old-pepper' }])).toBe(false);
+    expect(hasPepperVersionConflict(current, [{ version: 2, secret: 'new-pepper' }])).toBe(false);
+    expect(hasPepperVersionConflict(current, [])).toBe(false);
   });
 });

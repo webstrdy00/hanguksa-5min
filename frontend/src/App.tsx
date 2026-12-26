@@ -83,10 +83,11 @@ export default function App(): JSX.Element {
       <Routes>
         <Route path="/" element={<EntryRoute />} />
         <Route path="/onboarding" element={<OnboardingScreen />} />
-        <Route path="/study" element={<StudyScreen />} />
-        <Route path="/result" element={<ResultScreen />} />
-        <Route path="/practice" element={<StudyScreen kind="practice" />} />
-        <Route path="/practice/result" element={<ResultScreen kind="practice" />} />
+        {/* 오늘 학습과 추가 연습은 같은 화면을 쓴다. key 로 나눠야 앞 화면의 점수·풀이 상태가 남지 않는다. */}
+        <Route path="/study" element={<StudyScreen key="daily" />} />
+        <Route path="/result" element={<ResultScreen key="daily" />} />
+        <Route path="/practice" element={<StudyScreen key="practice" kind="practice" />} />
+        <Route path="/practice/result" element={<ResultScreen key="practice" kind="practice" />} />
         <Route path="/wrong-notes" element={<WrongNotesScreen />} />
         <Route path="/progress" element={<ProgressScreen />} />
         <Route path="/settings" element={<SettingsScreen />} />

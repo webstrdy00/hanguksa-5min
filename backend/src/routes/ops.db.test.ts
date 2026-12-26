@@ -626,3 +626,95 @@ describe('kill switch (공통 02 §7)', () => {
     expect(write.statusCode).toBe(401);
   });
 });
+
+describe('동시 신고와 운영 복구', () => {
+  beforeEach(async () => {
+    await seedQuestions(6);
+  });
+
+  it('같은 신고가 동시에 여러 번 도착해도 하나만 접수한다', async () => {
+    const session = await startToday();
+    const revisionId = session.items[0]!.questionRevisionId;
+
+    const responses = await Promise.all([1, 2, 3, 4].map(() => report(revisionId)));
+
+    expect(responses.map((response) => response.statusCode).sort()).toEqual([200, 200, 200, 201]);
+    const [row] = await sql<{ n: number }[]>`select count(*)::int as n from question_reports`;
+    expect(row?.n).toBe(1);
+  });
+
+  it('보충 설명이 한 글자여도 접수하고, 공백뿐이면 거절한다', async () => {
+    const session = await startToday();
+    const [first, second] = session.items;
+    expect((await report(first!.questionRevisionId, 'other', '?')).statusCode).toBe(201);
+    expect((await report(second!.questionRevisionId, 'other', '   ')).statusCode).toBe(400);
+  });
+
+  it('처리 완료와 다른 상태 변경이 겹쳐도 완료된 신고가 다시 열리지 않는다', async () => {
+    const session = await startToday();
+    for (const item of session.items) {
+      const { id } = (await report(item.questionRevisionId)).json<{ id: string }>();
+      const patch = (status: string) =>
+        app.inject({
+          method: 'PATCH',
+          url: `/admin/v1/reports/${id}`,
+          headers: adminAuth(),
+          payload: { status },
+        });
+      const [resolved] = await Promise.all([patch('resolved'), patch('triaged')]);
+
+      expect(resolved.statusCode).toBe(200);
+      const [row] = await sql<{ status: string; resolved_at: Date | null }[]>`
+        select status, resolved_at from question_reports where id = ${id}
+      `;
+      expect(row?.status).toBe('resolved');
+      expect(row?.resolved_at).not.toBeNull();
+    }
+  });
+
+  it('없는 문항이나 다른 문항의 revision 으로 정정 안내를 낼 수 없다', async () => {
+    const rows = await sql<{ id: string; question_id: string }[]>`
+      select id, question_id from question_revisions limit 2
+    `;
+    const missing = '00000000-0000-4000-8000-000000000000';
+    const send = (questionId: string, extra: Record<string, string> = {}) =>
+      app.inject({
+        method: 'POST',
+        url: `/admin/v1/questions/${questionId}/correction`,
+        headers: adminAuth(),
+        payload: { noticeType: 'correction', message: '해설을 바로잡았어요.', ...extra },
+      });
+
+    expect((await send(missing)).statusCode).toBe(404);
+    expect((await send(rows[0]!.question_id, { fromRevisionId: missing })).statusCode).toBe(404);
+    expect((await send(rows[0]!.question_id, { toRevisionId: rows[1]!.id })).statusCode).toBe(404);
+    expect((await send(rows[0]!.question_id, { toRevisionId: rows[0]!.id })).statusCode).toBe(201);
+  });
+
+  it('실패한 재계산은 운영자가 요청했을 때만 다시 돌린다', async () => {
+    const session = await startToday();
+    await answerAll(session, 0);
+    await setStatus(session.items[0]!.questionRevisionId, 'voided', '사실 오류');
+    await sql`update mastery_recalc_jobs set status = 'failed', last_error = 'MOCK 원장 장애'`;
+    const run = async (payload?: Record<string, unknown>) =>
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/admin/v1/jobs/mastery-recalc/run',
+          headers: adminAuth(),
+          ...(payload == null ? {} : { payload }),
+        })
+      ).json<{ processedJobs: number; retriedJobs: number; failedJobs: number }>();
+
+    expect(await run()).toMatchObject({ processedJobs: 0, retriedJobs: 0, failedJobs: 1 });
+    expect(await run({ retryFailed: true })).toMatchObject({
+      processedJobs: 1,
+      retriedJobs: 1,
+      failedJobs: 0,
+    });
+    const [row] = await sql<{ seen: number }[]>`
+      select sum(seen_count)::int as seen from mastery
+    `;
+    expect(row?.seen).toBe(4);
+  });
+});
