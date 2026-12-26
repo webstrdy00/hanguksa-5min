@@ -7,7 +7,7 @@
 한국사능력검정시험 심화를 준비하는 짧은 학습 습관.<br />
 토스에서 오늘의 문제를 풀고, 틀린 시대를 다시 복습하세요.
 
-[시작하기](#시작하기) · [화면 미리보기](#화면-미리보기) · [문의하기](mailto:leedonghwiid00@gmail.com)
+[시작하기](#시작하기) · [화면 미리보기](#화면-미리보기) · [문의하기](mailto:hanguksa@linkfilebox.com)
 
 </div>
 
@@ -80,6 +80,6 @@
 
 ## 문의
 
-- **이용 문의:** [leedonghwiid00@gmail.com](mailto:leedonghwiid00@gmail.com)
+- **이용 문의:** [hanguksa@linkfilebox.com](mailto:hanguksa@linkfilebox.com)
 - **문항 오류:** 앱 내 오류 제보 기능을 이용해주세요.
 - 문의할 때 식별키·인증 토큰 등 민감한 정보는 보내지 마세요.
