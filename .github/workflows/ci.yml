@@ -1,0 +1,220 @@
+name: CI
+
+# 공통 06 §5 CI/CD P0
+# PR: format/lint, TypeScript typecheck, unit, secret scan, dependency audit
+# Build: lockfile 재현 빌드, SDK major 3 고정, apps-in-toss.config.ts 검증
+# DB: migration 파일 Git 관리 + 실제 PostgreSQL 적용 확인
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  # develop 에서 수동 실행하면 검사 후 백엔드를 변경 여부와 상관없이 다시 배포한다.
+  workflow_dispatch:
+    inputs:
+      force_deploy:
+        description: '백엔드 변경이 없어도 서울 운영에 다시 배포'
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # push 실행은 취소하지 않는다. 배포 도중 끊기면 안 되기 때문이다(PR만 최신 것으로 교체).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: lint / typecheck / test / secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 비공개 문항·운영 기록 추적 금지
+        run: |
+          if [ -n "$(git ls-files -- content assets/outreach)" ]; then
+            echo "::error::content/ 및 assets/outreach/는 공개 저장소에 포함할 수 없습니다."
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install (lockfile 고정)
+        run: pnpm install --frozen-lockfile
+
+      - name: Format
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit test
+        run: pnpm test
+
+      - name: appName 일관성 (콘솔/config/CORS)
+        run: pnpm check:app-name
+
+      - name: Secret scan
+        run: pnpm check:secrets
+
+      - name: Dependency audit
+        run: pnpm audit --audit-level=high
+
+  build:
+    name: build (SDK major 3 고정)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install (lockfile 고정)
+        run: pnpm install --frozen-lockfile
+
+      - name: 콘솔 지원 SDK 및 빌드 도구 버전 확인
+        run: |
+          node --input-type=commonjs <<'NODE'
+          const { dependencies, devDependencies } = require('./frontend/package.json');
+          const sdk = dependencies['@apps-in-toss/web-framework'];
+          if (!/^3\.[1-9]\d*\.\d+$/.test(sdk) || sdk !== devDependencies['@apps-in-toss/devtools']) {
+            throw new Error('SDK와 devtools는 3.1.0 이상의 동일한 안정 3.x 버전으로 고정해야 합니다.');
+          }
+          NODE
+
+      - name: Build
+        run: pnpm build
+
+  migrations:
+    name: DB migration 적용
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+          TZ: UTC
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install (lockfile 고정)
+        run: pnpm install --frozen-lockfile
+
+      # migration/seed 도 공통 env 검증을 거친다. 운영 secret 대신 매 실행 임시 키를 주입한다.
+      - name: CI 전용 임시 인증 키 생성
+        run: |
+          node --input-type=module <<'NODE'
+          import { randomBytes } from 'node:crypto';
+          import { appendFileSync } from 'node:fs';
+          for (const name of ['SERVER_PEPPER', 'INTERNAL_TOKEN_SECRET', 'ADMIN_TOKEN_SECRET']) {
+            const value = randomBytes(32).toString('hex');
+            console.log(`::add-mask::${value}`);
+            appendFileSync(process.env.GITHUB_ENV, `${name}=${value}\n`);
+          }
+          NODE
+
+      - name: Migration 적용
+        run: pnpm db:migrate
+        env:
+          APP_NAME: hanguksa5min
+          APP_ENV: dev
+          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
+
+      - name: DB 제약 통합 테스트
+        run: pnpm test:db
+        env:
+          APP_NAME: hanguksa5min
+          APP_ENV: dev
+          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
+
+      - name: 개발용 seed 실행 확인
+        run: pnpm db:seed
+        env:
+          APP_NAME: hanguksa5min
+          APP_ENV: dev
+          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
+
+      - name: 독립 삭제 원장 복원 및 실패 차단 검증
+        run: pnpm test:deletion-restore
+        timeout-minutes: 10
+
+      - name: 기존 운영 공급자 PostgreSQL 18 복원 호환 검증
+        run: node scripts/rehearse-deletion-journal.mjs --postgres18
+        timeout-minutes: 10
+
+      - name: 커밋되지 않은 migration 이 없는지 확인
+        run: |
+          pnpm db:generate
+          pnpm --filter @hanguksa/backend journal:generate
+          if [ -n "$(git status --porcelain backend/migrations backend/journal-migrations)" ]; then
+            echo "::error::스키마와 migration 파일이 어긋납니다. pnpm db:generate 결과를 커밋하세요."
+            git status --porcelain backend/migrations backend/journal-migrations
+            exit 1
+          fi
+
+  # 서울 VPS 운영 백엔드 자동 배포. develop push(또는 develop 수동 실행)에서 위 검사가 모두 통과한 뒤에만 돈다.
+  # 배포 키는 VPS에서 강제 명령(deploy-gate.sh)으로 묶여 커밋 번호만 보낼 수 있다. 서버가 공개 저장소에서
+  # 그 커밋을 직접 받아 develop 에 있는지 확인하고, 백엔드 변경이 있을 때만 이미지를 빌드해 교체한다.
+  # 새 이미지가 healthy 가 아니면 서버가 직전 이미지로 자동 복귀한다.
+  deploy:
+    name: deploy backend (서울 운영)
+    needs: [verify, build, migrations]
+    if: >-
+      github.ref == 'refs/heads/develop' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: 배포 키 준비
+        env:
+          DEPLOY_KEY: ${{ secrets.H5_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.H5_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/h5deploy
+          chmod 600 ~/.ssh/h5deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: 서울 VPS 배포
+        env:
+          HOST: ${{ secrets.H5_DEPLOY_HOST }}
+          ACTION: ${{ inputs.force_deploy && 'deploy-force' || 'deploy' }}
+        run: |
+          ssh -i ~/.ssh/h5deploy -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=30 -o ServerAliveInterval=30 "root@$HOST" "$ACTION $GITHUB_SHA"
+
+      - name: 배포 키 지우기
+        if: always()
+        run: rm -f ~/.ssh/h5deploy

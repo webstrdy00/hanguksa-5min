@@ -1,0 +1,112 @@
+# ---------------------------------------------------------------------------
+# 로컬 에이전트/도구 (개발 규칙 파일. 팀 공유가 필요하면 이 블록을 해제한다)
+# ---------------------------------------------------------------------------
+.claude/
+CLAUDE.md
+CLAUDE-*.md
+AGENTS.md
+GOALS.md
+.gjc/
+.codex/
+.serena/
+.omc/
+.omx/
+
+# ---------------------------------------------------------------------------
+# 기획 문서 (원본은 로컬 보관. 공유가 필요하면 이 블록을 해제한다)
+# ---------------------------------------------------------------------------
+docs/*
+!docs/DEPLOYMENT.md
+!docs/IMPLEMENTATION_STATUS.md
+
+# ---------------------------------------------------------------------------
+# Node / 빌드 산출물
+# ---------------------------------------------------------------------------
+node_modules/
+dist/
+dist-ssr/
+build/
+*.tsbuildinfo
+.npm-cache/
+*.local
+
+# 앱인토스 번들
+*.ait
+
+# ---------------------------------------------------------------------------
+# 로그 / 테스트 산출물
+# ---------------------------------------------------------------------------
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+coverage/
+test-results/
+security-report/
+
+# ---------------------------------------------------------------------------
+# 시크릿 (공통 04 §2, 공통 06 §6: 코드 저장소에 절대 포함하지 않는다)
+# ---------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+!**/.env.example
+secrets/
+certs/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# ---------------------------------------------------------------------------
+# 에디터 / OS
+# ---------------------------------------------------------------------------
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# ---------------------------------------------------------------------------
+# 임시
+# ---------------------------------------------------------------------------
+.tmp-inspect/
+
+# 콘솔 등록용 자산(스크린샷·로고). 앱 번들에 포함하지 않는다.
+assets/console/
+.factcache/
+factcheck-report.json
+assets/outreach/
+# 문항 원본과 파생물은 로컬 비공개 보관한다.
+content/
+
+# 배포용 시크릿 임시 파일. 절대 커밋 금지.
+railway-secrets.txt
+
+# Neon 접속 정보 임시 파일. 커밋 금지.
+backend/.neon-url.txt
+backend/.admtok.txt
+
+# 문항 검수·운영 발행 기록은 로컬 비공개 보관한다.
+# 테스트용 비민감 fixture는 버전 관리 대상으로 유지한다.
+/assets/outreach/learning-quality-audit.json
+/assets/outreach/corrections-*.json
+/assets/outreach/verification-*.json
+/assets/outreach/priority-*
+/scripts/publish-priority-content.mjs
+
+# 과거 로컬 복원 실험은 보관만 하고 커밋 대상에서 제외한다.
+/scripts/rehearse-deletion-restore.mjs
+
+# 비공개 승인 기록에 결합된 과거 발행 도구와 해당 테스트.
+/scripts/publish-reviewed-content.mjs
+/scripts/publish-reviewed-content.test.mjs
+/scripts/publish-expansion-content.mjs
+/scripts/publish-expansion-content.test.mjs
+
+# 특정 검증 서비스용 로컬 운영 점검 도구.
+/scripts/verify-aiven-database.mjs
+/scripts/verify-aiven-database.test.mjs
