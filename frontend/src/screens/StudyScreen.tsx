@@ -47,11 +47,15 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
   const [reportTarget, setReportTarget] = useState<string | null>(null);
 
   const sessionId = session.data?.session.id;
-  const submitAnswer = useSubmitAnswer(sessionId, kind);
+  const submitAnswer = useSubmitAnswer(kind);
+  // 유예창이 지나 세션이 새 날 것으로 바뀌면 이전 세션의 채점 결과·오류를 새 문항에 붙이지 않는다.
+  const ownSubmission = submitAnswer.variables?.sessionId === sessionId;
+  const graded = ownSubmission ? submitAnswer.data : undefined;
+  const submitError = ownSubmission ? submitAnswer.error : null;
   const promptRef = useRef<HTMLHeadingElement>(null);
   const explanationRef = useRef<HTMLDivElement>(null);
   const shownCursorRef = useRef(cursor);
-  const justGraded = submitAnswer.data != null;
+  const justGraded = graded != null;
 
   useEffect(() => {
     trackScreen(isPractice ? 'extra_practice' : 'study');
@@ -74,6 +78,8 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
     const firstOpen = items.findIndex((item) => !item.answered);
     setEntry({ sessionId, allAnswered: items.length > 0 && firstOpen === -1 });
     setCursor(firstOpen === -1 ? 0 : firstOpen);
+    setSelected(null);
+    setReportTarget(null);
   }
   const entryAllAnswered = entry?.allAnswered === true;
   useEffect(() => {
@@ -82,18 +88,20 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
   }, [entryAllAnswered, navigate, resultPath]);
 
   const current: SessionItem | undefined = items[cursor];
-  const showExplanation = submitAnswer.data != null || current?.answered === true;
+  const showExplanation = graded != null || current?.answered === true;
   const needsSessionRefresh =
-    submitAnswer.error instanceof ApiError &&
-    (submitAnswer.error.status === 409 || submitAnswer.error.status === 422);
+    submitError instanceof ApiError && (submitError.status === 409 || submitError.status === 422);
+  // 마친 세션인지 확인하지 못했거나 답안 충돌 뒤의 재동기화가 실패했으면 캐시를 믿을 수 없다.
+  // 그 밖의 자동 재조회 실패는 보던 문항·해설을 그대로 둔다.
+  const cacheUntrusted = unconfirmedFinished || (needsSessionRefresh && session.isError);
   const questionReady =
-    session.isSuccess &&
+    !cacheUntrusted &&
     current != null &&
     current.voided === false &&
     current.answered === false &&
     !showExplanation &&
     !submitAnswer.isPending &&
-    !submitAnswer.isError &&
+    submitError == null &&
     current.prompt.trim().length > 0 &&
     current.choices.length >= 2 &&
     current.choices.every((choice) => choice.trim().length > 0);
@@ -131,7 +139,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
 
   const remaining = items.filter((item) => !item.voided && !item.answered).length;
   const showsBottomCta =
-    !unconfirmedFinished &&
+    !cacheUntrusted &&
     session.data != null &&
     !(session.data.session.completedAt != null && remaining === 0) &&
     current != null;
@@ -170,6 +178,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
 
   const submit = (): void => {
     if (
+      sessionId == null ||
       current == null ||
       selected == null ||
       current.voided ||
@@ -183,6 +192,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
     trackClick('answer', { slot_index: current.slotIndex });
     submitAnswer.mutate(
       {
+        sessionId,
         questionRevisionId: current.questionRevisionId,
         selectedIndex: selected,
       },
@@ -201,6 +211,8 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
       <AsyncBoundary
         query={{
           ...session,
+          // 믿을 수 없는 캐시는 보여 주지 않고 오류와 재시도를 준다.
+          data: cacheUntrusted ? undefined : session.data,
           isPending: session.isPending || (unconfirmedFinished && !session.isError),
           refetch: () => void refreshSession(),
         }}
@@ -244,12 +256,11 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
             );
           }
 
-          const answer = submitAnswer.data;
-          const correctIndex = answer?.correctIndex ?? current.correctIndex;
-          const explanation = answer?.explanation ?? current.explanation;
-          const memoryKeyword = answer?.memoryKeyword ?? current.memoryKeyword;
-          const choiceNote = answer?.choiceNote ?? current.choiceNote;
-          const isCorrect = answer?.isCorrect ?? current.isCorrect;
+          const correctIndex = graded?.correctIndex ?? current.correctIndex;
+          const explanation = graded?.explanation ?? current.explanation;
+          const memoryKeyword = graded?.memoryKeyword ?? current.memoryKeyword;
+          const choiceNote = graded?.choiceNote ?? current.choiceNote;
+          const isCorrect = graded?.isCorrect ?? current.isCorrect;
           const chosen = current.answered ? (current.selectedIndex ?? selected) : selected;
 
           return (
@@ -472,9 +483,9 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                   </div>
                 )}
 
-                {submitAnswer.isError && !current.answered && !current.voided && (
+                {submitError != null && !current.answered && !current.voided && (
                   <ErrorState
-                    error={submitAnswer.error}
+                    error={submitError}
                     onRetry={() => {
                       if (needsSessionRefresh) {
                         void refreshSession();

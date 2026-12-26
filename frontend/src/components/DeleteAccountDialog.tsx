@@ -179,7 +179,8 @@ export function DeleteAccountDialog({
           {error != null && <ErrorState error={error} />}
 
           <div style={{ display: 'flex', gap: 8 }}>
-            <ActionButton variant="secondary" onClick={onClose}>
+            {/* 처리 중에 닫으면 처리 번호와 실패 안내를 볼 수 없다. 배경 탭·Escape 와 같은 규칙을 쓴다. */}
+            <ActionButton variant="secondary" onClick={onClose} disabled={pending}>
               닫기
             </ActionButton>
             <ActionButton

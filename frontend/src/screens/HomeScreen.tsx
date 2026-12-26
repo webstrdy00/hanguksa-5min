@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { trackClick, trackScreen } from '../analytics/events.ts';
+import { trackClick, trackOperational, trackScreen } from '../analytics/events.ts';
 import { useCorrections, useExams, usePracticeStatus, useProgress } from '../api/hooks.ts';
 import { ERA_LABELS } from '../api/types.ts';
 import { CivilServiceGuide } from '../components/CivilServiceGuide.tsx';
@@ -56,9 +56,17 @@ export function HomeScreen(): JSX.Element {
     trackScreen('home');
   }, []);
 
+  // 08 §6: 목표 회차의 일정이 바뀌거나 취소된 것을 사용자가 본 사실을 운영 지표로 남긴다.
+  const goalExamStatus = exams.data?.goal.exam?.status;
+  useEffect(() => {
+    if (goalExamStatus === 'changed' || goalExamStatus === 'cancelled') {
+      trackOperational('schedule_changed', { status: goalExamStatus });
+    }
+  }, [goalExamStatus]);
+
   // 일정을 못 불러와도 지난 기록과 설정(데이터 삭제 포함)으로 가는 길은 남긴다.
   // 목표를 확인할 수 없으니 학습 시작 버튼은 두지 않는다.
-  if (exams.isError) {
+  if (exams.isError && exams.data === undefined) {
     return (
       <Screen>
         <ExamsLoadError error={exams.error} onRetry={() => void exams.refetch()} />

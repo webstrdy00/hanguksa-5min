@@ -37,6 +37,13 @@ export function choiceNumber(index: number): string {
   return CHOICE_NUMBERS[index] ?? `${index + 1}.`;
 }
 
+const kstDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', dateStyle: 'short' });
+
+/** 서버의 UTC 시각을 한국 날짜(YYYY-MM-DD)로 보여 준다. */
+export function formatKstDate(iso: string): string {
+  return kstDate.format(new Date(iso));
+}
+
 /** 서버가 내려준 남은 일수(KST 기준)를 화면 문구로 바꾼다. 당일(0)에 "D-0"을 그대로 노출하지 않는다. */
 export function formatDday(dday: number): string {
   if (dday === 0) return '오늘 시험';

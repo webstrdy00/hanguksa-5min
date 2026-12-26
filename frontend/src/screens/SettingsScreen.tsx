@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { trackScreen } from '../analytics/events.ts';
 import { useCorrections, useExams } from '../api/hooks.ts';
@@ -14,7 +15,7 @@ import {
 } from '../components/common.tsx';
 import { openPrivacyPolicy } from '../legal/privacy.ts';
 import { notificationsLaunched } from '../notifications/consent.ts';
-import { colors, formatDday } from '../theme.ts';
+import { colors, formatDday, formatKstDate } from '../theme.ts';
 
 /**
  * 설정 (02 UX §3).
@@ -25,6 +26,7 @@ import { colors, formatDday } from '../theme.ts';
  */
 export function SettingsScreen(): JSX.Element {
   const navigate = useNavigate();
+  const client = useQueryClient();
   const exams = useExams(true);
   const corrections = useCorrections(true);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -131,7 +133,7 @@ export function SettingsScreen(): JSX.Element {
                     color: colors.textSecondary,
                   }}
                 >
-                  {notice.publishedAt.slice(0, 10)}
+                  {formatKstDate(notice.publishedAt)}
                 </span>
               </li>
             ))}
@@ -181,6 +183,8 @@ export function SettingsScreen(): JSX.Element {
           onClose={() => setDeleteOpen(false)}
           onDone={() => {
             setDeleteOpen(false);
+            // 삭제한 계정의 목표·기록이 첫 화면에 남지 않게 한다.
+            client.clear();
             // 세션이 끝나 첫 화면으로 돌아간다. AuthProvider 가 다시 bootstrap 한다.
             void navigate('/', { replace: true });
           }}

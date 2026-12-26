@@ -38,6 +38,8 @@ export const queryKeys = {
   exams: ['exams'] as const,
   session: ['session', 'today'] as const,
   practice: ['session', 'practice'] as const,
+  /** 모든 탭·시대 필터의 오답노트. 무효화할 때 쓴다. */
+  allWrongNotes: ['wrong-notes'] as const,
   wrongNotes: (status: string, era: string | null) => ['wrong-notes', status, era] as const,
   progress: ['progress'] as const,
   corrections: ['corrections'] as const,
@@ -170,25 +172,28 @@ export function useStartPractice(): UseMutationResult<PracticeStatus, unknown, v
   });
 }
 
+/**
+ * 답안 제출. 세션은 제출할 때 함께 넘긴다.
+ * 응답을 기다리는 동안 화면의 세션이 새 날 것으로 바뀌어도 원래 세션에만 반영된다.
+ */
 export function useSubmitAnswer(
-  sessionId: string | undefined,
   kind: StudyKind = 'daily',
 ): UseMutationResult<
   AnswerResponse,
   unknown,
-  { questionRevisionId: string; selectedIndex: number }
+  { sessionId: string; questionRevisionId: string; selectedIndex: number }
 > {
   const client = useQueryClient();
 
   return useMutation({
-    mutationFn: (body) => {
-      if (sessionId == null) throw new Error('세션이 없습니다.');
-      return request<AnswerResponse>(`/v1/sessions/${sessionId}/answer`, { method: 'POST', body });
-    },
+    mutationFn: ({ sessionId, questionRevisionId, selectedIndex }) =>
+      request<AnswerResponse>(`/v1/sessions/${sessionId}/answer`, {
+        method: 'POST',
+        body: { questionRevisionId, selectedIndex },
+      }),
     onSuccess: (answer, submitted) => {
-      if (sessionId == null) return;
       // 서버의 저장 성공을 즉시 반영해 재조회 중에도 같은 문항으로 되돌아가지 않는다.
-      updateCachedSession(client, kind, sessionId, (previous) => ({
+      updateCachedSession(client, kind, submitted.sessionId, (previous) => ({
         ...previous,
         items: previous.items.map((item) =>
           item.questionRevisionId === submitted.questionRevisionId
@@ -204,6 +209,8 @@ export function useSubmitAnswer(
         ),
       }));
       void client.invalidateQueries({ queryKey: sessionKey(kind) });
+      // 틀린 문항은 답한 즉시 오답노트에 들어간다.
+      void client.invalidateQueries({ queryKey: queryKeys.allWrongNotes });
     },
     onError: (error) => {
       if (error instanceof ApiError && (error.status === 409 || error.status === 422)) {
@@ -239,7 +246,7 @@ export function useCompleteSession(
       // 오늘 학습을 마치면 추가 연습이 열린다.
       void client.invalidateQueries({ queryKey: queryKeys.practice });
       void client.invalidateQueries({ queryKey: queryKeys.progress });
-      void client.invalidateQueries({ queryKey: queryKeys.wrongNotes('all', null) });
+      void client.invalidateQueries({ queryKey: queryKeys.allWrongNotes });
     },
     retry: false,
   });
@@ -282,7 +289,7 @@ export function useMarkReviewed(): UseMutationResult<unknown, unknown, string> {
     mutationFn: (canonicalQuestionId: string) =>
       request(`/v1/wrong-notes/${canonicalQuestionId}/review`, { method: 'POST' }),
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['wrong-notes'] });
+      void client.invalidateQueries({ queryKey: queryKeys.allWrongNotes });
     },
     retry: false,
   });

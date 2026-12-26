@@ -117,3 +117,26 @@ it('동의 기록을 확인하지 못해도 삭제는 막지 않고 안내를 �
   expect(screen.getByRole('region', { name: GUIDE_TITLE })).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('삭제를 처리하는 동안에는 닫을 수 없다', async () => {
+  let finish!: (response: Response) => void;
+  vi.stubGlobal('fetch', (input: string) =>
+    String(input).includes('/v1/account')
+      ? new Promise<Response>((resolve) => {
+          finish = resolve;
+        })
+      : Promise.resolve(Response.json(consent(false))),
+  );
+  const onClose = vi.fn();
+  render(<DeleteAccountDialog onClose={onClose} onDone={() => undefined} />);
+  await userEvent.type(screen.getByRole('textbox'), '삭제');
+  await userEvent.click(screen.getByRole('button', { name: '삭제하기' }));
+
+  const close = screen.getByRole<HTMLButtonElement>('button', { name: '닫기' });
+  expect(close.disabled).toBe(true);
+  await userEvent.click(close);
+  expect(onClose).not.toHaveBeenCalled();
+
+  finish(Response.json({ jobId: 'MOCK-job-1' }));
+  expect(await screen.findByRole('heading', { name: '삭제 요청을 접수했어요' })).toBeTruthy();
+});

@@ -74,7 +74,7 @@ export function OnboardingScreen(): JSX.Element {
   };
 
   return (
-    <Screen hasBottomCta={!exams.isError && exams.data != null}>
+    <Screen hasBottomCta={exams.data != null}>
       <Section>
         <h1 style={{ fontSize: 24, fontWeight: 700, margin: '32px 0 8px', lineHeight: 1.35 }}>
           {!hasGoal ? (
@@ -115,7 +115,7 @@ export function OnboardingScreen(): JSX.Element {
       </Section>
       <UnofficialNotice compact />
 
-      {exams.isError ? (
+      {exams.isError && exams.data === undefined ? (
         // 일정 없음(아래 빈 목록 안내)과 조회 실패를 구분한다.
         <ExamsLoadError heading="h2" error={exams.error} onRetry={() => void exams.refetch()} />
       ) : (

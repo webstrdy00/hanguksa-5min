@@ -233,6 +233,53 @@ describe('오늘 결과에서 추가 연습 시작', () => {
     );
     await waitFor(() => expect(screen.queryByRole('button', { name: /5문제 더 풀기/ })).toBeNull());
   });
+
+  it('실패한 뒤 다시 시도를 누르면 요청을 다시 보낸다', async () => {
+    let attempts = 0;
+    routeFetch({
+      'POST /v1/study/today': () => Response.json(makeSession(0, true)),
+      'GET /v1/study/practice': () => Response.json(status()),
+      'POST /v1/study/practice': () => {
+        attempts += 1;
+        return attempts === 1
+          ? Response.json(
+              { code: 'DEPENDENCY_UNAVAILABLE', message: 'MOCK', requestId: 'r', retryable: true },
+              { status: 503 },
+            )
+          : Response.json(status({ startedRounds: 1, current: makeSession(1, false, false) }));
+      },
+    });
+    renderAt('/result');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '5문제 더 풀기 (남은 2회)' }));
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }));
+
+    await screen.findByText('MOCK 문항 1-0');
+    expect(attempts).toBe(2);
+  });
+
+  it('응답을 기다리다 다른 화면으로 옮기면 추가 연습으로 끌고 오지 않는다', async () => {
+    let resolveStart!: (response: Response) => void;
+    routeFetch({
+      'POST /v1/study/today': () => Response.json(makeSession(0, true)),
+      'GET /v1/study/practice': () => Response.json(status()),
+      'POST /v1/study/practice': () =>
+        new Promise<Response>((resolve) => {
+          resolveStart = resolve;
+        }),
+    });
+    renderAt('/result');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '5문제 더 풀기 (남은 2회)' }));
+    await user.click(screen.getByRole('button', { name: '오답노트' }));
+    await screen.findByText('MOCK 오답노트');
+
+    resolveStart(
+      Response.json(status({ startedRounds: 1, current: makeSession(1, false, false) })),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText('MOCK 오답노트')).toBeTruthy();
+  });
 });
 
 describe('추가 연습 화면', () => {
@@ -334,6 +381,38 @@ describe('홈', () => {
       ...overrides,
     });
   }
+
+  it.each([
+    ['changed', true],
+    ['cancelled', true],
+    ['scheduled', false],
+  ])('목표 회차가 %s 이면 일정 변경 노출 지표 전송은 %s 다', async (examStatus, sent) => {
+    routeFetch({
+      'GET /v1/exams': () =>
+        Response.json({
+          ...exams,
+          goal: {
+            ...exams.goal,
+            needsReselection: sent,
+            exam: { ...exams.goal.exam, status: examStatus },
+          },
+        }),
+      'GET /v1/progress': () => Response.json(progress),
+      'GET /v1/corrections': () => Response.json({ corrections: [] }),
+      'GET /v1/study/practice': () => Response.json(notStarted()),
+    });
+    renderAt('/');
+
+    await screen.findByRole('button', { name: sent ? '목표 다시 고르기' : '오늘 5문제 풀기' });
+    const events = analytics.log.mock.calls.filter(
+      ([event]) => (event as { log_name: string }).log_name === 'schedule_changed',
+    );
+    expect(events).toEqual(
+      sent
+        ? [[{ log_name: 'schedule_changed', log_type: 'event', params: { status: examStatus } }]]
+        : [],
+    );
+  });
 
   it('오늘 학습 전에는 오늘 5문제 풀기만 보여준다', async () => {
     homeRoutes(notStarted());

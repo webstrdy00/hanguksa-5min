@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { trackClick } from '../analytics/events.ts';
 import { usePracticeStatus, useStartPractice } from '../api/hooks.ts';
@@ -19,6 +20,13 @@ export function ExtraPracticeCta({
   const status = usePracticeStatus(true);
   const start = useStartPractice();
   const action = practiceAction(status.data);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   if (action.type === 'none') {
     return start.isError ? <ErrorState error={start.error} /> : null;
@@ -31,9 +39,11 @@ export function ExtraPracticeCta({
       return;
     }
     trackClick('start_extra_practice', { round: action.round });
-    // mutateAsync 의 이어지는 처리는 언마운트 후에도 남는다. 성공한 회차로만 이동한다.
     void start.mutateAsync().then(
-      () => void navigate('/practice'),
+      () => {
+        // 기다리는 동안 다른 화면으로 옮겼으면 끌고 오지 않는다. 연 회차는 이어 풀기로 남는다.
+        if (mounted.current) void navigate('/practice');
+      },
       () => {
         // 오류는 mutation 상태가 화면에 남긴다.
       },
@@ -52,14 +62,7 @@ export function ExtraPracticeCta({
           ? '추가 연습 이어서 풀기'
           : `5문제 더 풀기 (남은 ${action.remaining}회)`}
       </ActionButton>
-      {start.isError && (
-        <ErrorState
-          error={start.error}
-          onRetry={() => {
-            start.reset();
-          }}
-        />
-      )}
+      {start.isError && <ErrorState error={start.error} onRetry={open} />}
     </div>
   );
 }
