@@ -84,7 +84,7 @@ function audit(q: Question, duplicatedAnswers: Set<string>): string[] {
    * 검수자가 눈으로 찾기 전에 여기서 먼저 잡는다.
    */
   const tokens = answer
-    .replace(/[^가-홃0-9 ]/g, ' ')
+    .replace(/[^가-힣0-9 ]/g, ' ')
     .split(/\s+/)
     .filter((t) => t.length >= 2);
   // 해설은 정답을 반복하지 않도록 고쳐 둔 상태라 기억 키워드까지 함께 본다.

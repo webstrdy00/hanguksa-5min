@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
+import { questionByNumber } from './question-number.ts';
 
 /**
  * 오답 선택지 교체 (04 §5 품질 기준).
@@ -9,7 +10,7 @@ import process from 'node:process';
  * 정답을 더 줄일 수 없을 때는 반대로 오답을 정답 수준으로 늘린다.
  * 오답이 그럴듯해지면 길이 단서가 사라지고 문항 변별력도 함께 올라간다.
  *
- * 교체맵 형식: { "<문항 인덱스>": { "<선택지 인덱스>": "새 오답 문장" } }
+ * 교체맵 형식: { "<검수 시트의 문항 번호>": { "<선택지 인덱스, 0부터>": "새 오답 문장" } }
  *
  * 안전장치:
  *  - 정답 위치를 교체 대상으로 지정하면 중단한다. 실수로 정답을 바꾸면 안 된다.
@@ -38,9 +39,7 @@ function main(): void {
   const stillLong: string[] = [];
 
   for (const [key, edits] of Object.entries(plan)) {
-    const index = Number(key);
-    const q = items[index];
-    if (q == null) throw new Error(`인덱스 ${key} 가 범위를 벗어났습니다.`);
+    const q = questionByNumber(items, key);
 
     for (const [slotKey, next] of Object.entries(edits)) {
       const slot = Number(slotKey);
@@ -62,7 +61,7 @@ function main(): void {
       0,
     );
     const gap = answer.length - longestOther;
-    if (gap >= 3) stillLong.push(`  #${index} 여전히 ${gap}자 김`);
+    if (gap >= 3) stillLong.push(`  #${key} 여전히 ${gap}자 김`);
   }
 
   writeFileSync(target, JSON.stringify(items, null, 2) + '\n', 'utf8');
