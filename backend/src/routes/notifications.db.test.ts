@@ -117,6 +117,29 @@ describe('PUT /v1/notifications/consent', () => {
     expect(response.json<ConsentBody>().consent.functionalAgreed).toBe(true);
   });
 
+  it('다시 확인해도 처음 동의한 시각을 유지하고, 거절 후 재동의하면 새로 기록한다', async () => {
+    await putConsent('newAgreement');
+    await sql`update notification_consents set functional_agreed_at = '2026-01-02T03:04:05Z'`;
+
+    const again = (await putConsent('alreadyAgreed')).json<ConsentBody>();
+    expect(again.consent.functionalAgreedAt).toBe('2026-01-02T03:04:05.000Z');
+
+    await putConsent('agreementRejected');
+    const renewed = (await putConsent('newAgreement')).json<ConsentBody>();
+    expect(renewed.consent.functionalAgreedAt).not.toBeNull();
+    expect(renewed.consent.functionalAgreedAt).not.toBe('2026-01-02T03:04:05.000Z');
+  });
+
+  it('한 채널을 거절해도 다른 채널 동의가 남아 있으면 발송 대상이다', async () => {
+    await putConsent('newAgreement', 'functional');
+    const rejected = (await putConsent('agreementRejected', 'marketing')).json<ConsentBody>();
+    expect(rejected.consent.pushTargetStatus).toBe('active');
+    expect(rejected.consent.functionalAgreed).toBe(true);
+
+    const none = (await putConsent('agreementRejected', 'functional')).json<ConsentBody>();
+    expect(none.consent.pushTargetStatus).toBe('revoked');
+  });
+
   it('거절하면 동의를 해제하고 발송 대상에서 뺀다', async () => {
     await putConsent('newAgreement');
     const response = await putConsent('agreementRejected');

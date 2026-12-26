@@ -559,3 +559,110 @@ describe('GET /admin/v1/coverage', () => {
     expect(body.metadataGaps).toBe(0);
   });
 });
+
+describe('동시 요청과 재시도', () => {
+  function post(url: string, key: string, payload: Record<string, unknown> = content()) {
+    return app.inject({
+      method: 'POST',
+      url,
+      headers: authHeaders(editorToken, key),
+      payload,
+    });
+  }
+
+  it('같은 문항에 새 revision 이 동시에 들어와도 번호가 겹치지 않는다', async () => {
+    const { questionId } = await createQuestion();
+
+    const responses = await Promise.all(
+      [1, 2, 3, 4].map((n) => post(`/admin/v1/questions/${questionId}/revisions`, `race-${n}`)),
+    );
+
+    expect(responses.map((response) => response.statusCode)).toEqual([201, 201, 201, 201]);
+    const rows = await sql<{ revision: number }[]>`
+      select revision from question_revisions order by revision
+    `;
+    expect(rows.map((row) => row.revision)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('무효와 내림이 겹쳐도 무효가 남는다 (09 §2)', async () => {
+    for (let round = 0; round < 5; round += 1) {
+      const { revisionId } = await createQuestion();
+      await approve(revisionId);
+      await setStatus(revisionId, 'published');
+
+      const [voided] = await Promise.all([
+        setStatus(revisionId, 'voided', '사실 오류'),
+        setStatus(revisionId, 'retired', '교체'),
+      ]);
+
+      expect(voided.statusCode).toBe(200);
+      const [row] = await sql<{ status: string }[]>`
+        select status from question_revisions where id = ${revisionId}
+      `;
+      expect(row?.status).toBe('voided');
+    }
+  });
+
+  it('새 revision 을 발행하면 내려간 revision 도 감사 로그에 남는다', async () => {
+    const { questionId, revisionId } = await createQuestion();
+    await approve(revisionId);
+    await setStatus(revisionId, 'published');
+    const next = await post(`/admin/v1/questions/${questionId}/revisions`, 'replace');
+    const nextId = next.json<{ revisionId: string }>().revisionId;
+    await approve(nextId);
+    expect((await setStatus(nextId, 'published')).statusCode).toBe(200);
+
+    const audits = await sql<{ target_id: string }[]>`
+      select target_id from admin_audit_logs where action = 'retire_question'
+    `;
+    expect(audits.map((row) => row.target_id)).toEqual([revisionId]);
+  });
+
+  it('응답을 저장하지 못하면 문항도 남기지 않고, 같은 키의 재시도가 하나만 만든다', async () => {
+    await sql`
+      create function mock_fail_idempotency() returns trigger language plpgsql as
+      $$ begin raise exception 'MOCK 연결 끊김'; end $$
+    `;
+    await sql`
+      create trigger mock_fail_idempotency before update on idempotency_keys
+      for each row execute function mock_fail_idempotency()
+    `;
+    try {
+      expect((await post('/admin/v1/questions', 'lost-response')).statusCode).toBe(500);
+    } finally {
+      await sql`drop function mock_fail_idempotency() cascade`;
+    }
+
+    expect((await post('/admin/v1/questions', 'lost-response')).statusCode).toBe(201);
+    const [row] = await sql<{ n: number }[]>`select count(*)::int as n from questions`;
+    expect(row?.n).toBe(1);
+  });
+
+  it.each(['completed', 'in_progress'])(
+    '24시간이 지난 %s 키는 새 요청으로 처리한다',
+    async (state) => {
+      await post('/admin/v1/questions', 'expired');
+      await sql`
+        update idempotency_keys
+        set state = ${state}, created_at = now() - interval '2 days',
+            expires_at = now() - interval '1 day'
+      `;
+
+      const response = await post('/admin/v1/questions', 'expired');
+
+      expect(response.statusCode).toBe(201);
+      expect(response.headers['idempotent-replay']).toBeUndefined();
+      const [row] = await sql<{ n: number }[]>`select count(*)::int as n from questions`;
+      expect(row?.n).toBe(2);
+    },
+  );
+
+  it.each(['2026-02-30', '2026-13-01'])('달력에 없는 출처 확인일 %s 은 400 이다', async (date) => {
+    const response = await post(
+      '/admin/v1/questions',
+      `bad-date-${date}`,
+      content({ sourceAccessedAt: date }),
+    );
+    expect(response.statusCode).toBe(400);
+  });
+});

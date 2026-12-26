@@ -105,7 +105,11 @@ const MAX_DETAIL_ARRAY_ITEMS = 20;
 const MAX_DETAIL_STRING_LENGTH = 200;
 
 function isForbiddenKey(key: string): boolean {
-  const normalized = key.toLowerCase().replace(/[^a-z]/g, '');
+  // answered 는 답안 원문이 아니라 푼 문항 수다.
+  const normalized = key
+    .toLowerCase()
+    .replace(/[^a-z]/g, '')
+    .replaceAll('answered', '');
   return FORBIDDEN_DETAIL_KEYS.some((forbidden) => normalized.includes(forbidden));
 }
 

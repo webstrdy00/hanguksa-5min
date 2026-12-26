@@ -8,6 +8,7 @@ import type { Era, SlotSource, Topic } from '../db/schema/enums.ts';
  *
  * 슬롯 구성: 오답 복습 2 + 취약 영역 1 + 신규 2
  * 부족하면 복습 → 취약 → 신규 순으로 대체하고, 그래도 모자라면 최근 노출 제한을 완화한다.
+ * 복습 기한이 남은 문항은 미리 풀면 1/3/7 간격이 앞당겨지므로 다른 후보가 없을 때만 쓴다.
  */
 
 export const SESSION_SIZE = 5;
@@ -154,6 +155,12 @@ function selectSet(input: SchedulerInput, plan: SlotPlan): SelectedSlot[] {
     exposureByArea.set(areaKey(row.era, row.topic), row.seenCount);
   }
 
+  /** 복습 기한이 아직 오지 않은 문항 */
+  const isAwaitingReview = (question: PoolQuestion): boolean => {
+    const dueAt = stateByCanonical.get(question.canonicalQuestionId)?.reviewDueAt;
+    return dueAt != null && dueAt.getTime() > now.getTime();
+  };
+
   const picked = new Set<string>();
   const chosen: { slotSource: SlotSource; question: PoolQuestion }[] = [];
 
@@ -235,6 +242,7 @@ function selectSet(input: SchedulerInput, plan: SlotPlan): SelectedSlot[] {
         pool.filter(
           (question) =>
             !picked.has(question.canonicalQuestionId) &&
+            !isAwaitingReview(question) &&
             question.era === area.era &&
             question.topic === area.topic,
         ),
@@ -305,11 +313,13 @@ function selectSet(input: SchedulerInput, plan: SlotPlan): SelectedSlot[] {
   if (chosen.length < SESSION_SIZE) takeFromWeakAreas(SESSION_SIZE - chosen.length);
   if (chosen.length < SESSION_SIZE) takeFromNew(SESSION_SIZE - chosen.length);
 
-  // 그래도 부족하면 최근 30일 제한을 풀고 오래 안 본 순서로 채운다.
+  // 그래도 부족하면 최근 30일 제한을 풀고 오래 안 본 순서로 채운다. 복습 기한 전 문항은 맨 뒤다.
   if (chosen.length < SESSION_SIZE) {
-    const relaxed = orderNewCandidates(
-      pool.filter((question) => !picked.has(question.canonicalQuestionId)),
-    );
+    const remaining = pool.filter((question) => !picked.has(question.canonicalQuestionId));
+    const relaxed = [
+      ...orderNewCandidates(remaining.filter((question) => !isAwaitingReview(question))),
+      ...orderNewCandidates(remaining.filter(isAwaitingReview)),
+    ];
     for (const question of relaxed) {
       if (chosen.length >= SESSION_SIZE) break;
       take(question, 'new');

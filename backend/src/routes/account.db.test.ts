@@ -1,5 +1,5 @@
 import type postgres from 'postgres';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../app.ts';
 import type { IdentityProvider, VerificationOutcome } from '../auth/identity-provider.ts';
 import {
@@ -11,7 +11,11 @@ import {
 } from '../db/test-helpers.ts';
 import type { AppInstance } from '../http/types.ts';
 import { startPeriodicWorker } from '../jobs/periodic-worker.ts';
-import { getDeletionQueueHealth, runPendingDeletionJobs } from '../services/deletion.ts';
+import {
+  getDeletionQueueHealth,
+  requestDeletion,
+  runPendingDeletionJobs,
+} from '../services/deletion.ts';
 
 /**
  * 계정 삭제 통합 테스트 (공통 04 §5, 09 §6, 하드게이트 P0).
@@ -212,6 +216,31 @@ describe('DELETE /v1/account', () => {
       select count(*)::text as count from deletion_jobs
     `;
     expect(row?.count).toBe('1');
+  });
+
+  it('다른 처리가 먼저 끝낸 탈퇴도 실패가 아니라 같은 처리 번호로 접수를 알린다', async () => {
+    const [user] = await sql<{ id: string }[]>`select id from users`;
+    let pending: Promise<{ jobId: string }[]> | undefined;
+
+    // 두 요청이 모두 원장 기록을 마치고 사용자 행 잠금을 기다리게 한 뒤 함께 놓는다.
+    await sql.begin(async (tx) => {
+      await tx`select id from users where id = ${user!.id} for update`;
+      pending = Promise.all([requestDeletion(user!.id), requestDeletion(user!.id)]);
+      await vi.waitFor(
+        async () => {
+          const [row] = await sql<{ n: number }[]>`
+            select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'
+          `;
+          expect(row?.n).toBe(2);
+        },
+        { timeout: 10_000 },
+      );
+    });
+
+    const [first, second] = (await pending)!;
+    expect(second).toEqual(first);
+    expect((await counts())['deletion_jobs']).toBe('1');
   });
 
   it('삭제 후 같은 식별키로 다시 들어오면 새 계정이 만들어진다', async () => {

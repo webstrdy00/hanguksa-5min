@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { env } from '../config/env.ts';
+import { parsePreviousPeppers } from './peppers.ts';
 
 /**
  * anonKey fingerprint (공통 06 §1 3단계).
@@ -12,40 +13,6 @@ import { env } from '../config/env.ts';
  *   그런데 bootstrap 요청에는 원문이 들어온다. 그래서 구 버전으로 한 번 더 조회해
  *   사용자를 찾은 뒤 현재 버전 fingerprint 로 갱신하면 계정 유실 없이 회전할 수 있다.
  */
-
-export interface PepperVersion {
-  version: number;
-  secret: string;
-}
-
-/**
- * `버전:시크릿,버전:시크릿` 형식을 파싱한다.
- * 형식이 깨지면 조용히 무시하지 않고 즉시 실패시킨다. 회전 설정 오타는 계정 유실로 이어진다.
- */
-export function parsePreviousPeppers(raw: string | undefined): PepperVersion[] {
-  if (raw == null || raw.trim().length === 0) return [];
-
-  return raw.split(',').map((entry) => {
-    const separatorIndex = entry.indexOf(':');
-    if (separatorIndex <= 0) {
-      throw new Error(
-        'SERVER_PEPPER_PREVIOUS 형식이 올바르지 않습니다. `버전:시크릿` 이어야 합니다.',
-      );
-    }
-
-    const version = Number(entry.slice(0, separatorIndex).trim());
-    const secret = entry.slice(separatorIndex + 1).trim();
-
-    if (!Number.isInteger(version) || version < 1) {
-      throw new Error('SERVER_PEPPER_PREVIOUS 의 버전은 1 이상의 정수여야 합니다.');
-    }
-    if (secret.length === 0) {
-      throw new Error('SERVER_PEPPER_PREVIOUS 의 시크릿이 비어 있습니다.');
-    }
-
-    return { version, secret };
-  });
-}
 
 export function computeFingerprint(anonKey: string, secret: string): string {
   return createHmac('sha256', secret).update(anonKey, 'utf8').digest('hex');

@@ -68,10 +68,13 @@ export async function withLiveJournalSubject<T>(
   try {
     return await journal.withActiveSubject(userId, operation);
   } catch (error) {
-    if (error instanceof AppError) throw error;
     if (error instanceof Error && error.message === 'DELETION_JOURNAL_SUBJECT_DELETED') {
       throw new AppError('USER_DELETED');
     }
-    throw new AppError('DEPENDENCY_UNAVAILABLE');
+    if (error instanceof Error && error.message === 'DELETION_JOURNAL_UNAVAILABLE') {
+      throw new AppError('DEPENDENCY_UNAVAILABLE');
+    }
+    // 원장이 아니라 본 작업의 오류다. 재시도할 수 있는지는 공통 오류 처리기가 판단한다.
+    throw error;
   }
 }

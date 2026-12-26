@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import type { RecalcReason } from '../db/schema/enums.ts';
 import { answers, studySessions } from '../db/schema/learning.ts';
@@ -178,12 +178,17 @@ export async function runPendingMasteryRecalcJobs(limit = 50): Promise<JobRunRes
   return results;
 }
 
+/** 실패한 채 남은 작업 수. 0 이 아니면 운영자가 재시도해야 한다. */
+export async function countFailedMasteryRecalcJobs(): Promise<number> {
+  return await db.$count(masteryRecalcJobs, eq(masteryRecalcJobs.status, 'failed'));
+}
+
 /** 실패한 작업을 다시 대기 상태로 돌린다. 운영 복구용. */
 export async function retryFailedMasteryRecalcJobs(): Promise<number> {
   const rows = await db
     .update(masteryRecalcJobs)
     .set({ status: 'pending', lastError: null, updatedAt: new Date() })
-    .where(and(eq(masteryRecalcJobs.status, 'failed')))
+    .where(eq(masteryRecalcJobs.status, 'failed'))
     .returning({ id: masteryRecalcJobs.id });
 
   return rows.length;

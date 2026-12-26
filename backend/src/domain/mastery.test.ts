@@ -162,3 +162,17 @@ describe('buildProgressView — 취약 라벨', () => {
     expect(goryeo?.topics.find((topic) => topic.topic === 'culture')?.accuracyPercent).toBe(17);
   });
 });
+
+describe('취약 판정의 계산 오차', () => {
+  it.each([
+    [6, 6],
+    [6, 2],
+  ])('세 시대의 성적이 모두 %i문제 중 %i개로 같으면 취약 시대가 없다', (seen, correct) => {
+    const view = buildProgressView([
+      area('goryeo', 'politics', seen, correct),
+      area('modern', 'society', seen, correct),
+      area('ancient', 'culture', seen, correct),
+    ]);
+    expect(view.summary.weakEras).toEqual([]);
+  });
+});

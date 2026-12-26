@@ -1,6 +1,12 @@
-import { and, count, desc, eq, isNotNull } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { db } from '../db/client.ts';
-import { correctionNotices, questionReports, questionRevisions } from '../db/schema/content.ts';
+import {
+  correctionNotices,
+  questionReports,
+  questionRevisions,
+  questions,
+} from '../db/schema/content.ts';
+import { users } from '../db/schema/identity.ts';
 import type { NoticeType, ReportReason, ReportStatus } from '../db/schema/enums.ts';
 import { AppError } from '../http/errors.ts';
 import { writeAuditLog } from './audit.ts';
@@ -34,36 +40,48 @@ export async function createReport(params: {
 
   if (revision == null) throw new AppError('NOT_FOUND');
 
-  // 같은 사용자가 같은 문항을 다시 신고하면 새로 만들지 않고 기존 접수를 돌려준다.
-  const [existing] = await db
-    .select({ id: questionReports.id, status: questionReports.status })
-    .from(questionReports)
-    .where(
-      and(
-        eq(questionReports.questionRevisionId, params.questionRevisionId),
-        eq(questionReports.reporterUserId, params.userId),
-        eq(questionReports.status, 'open'),
-      ),
-    )
-    .limit(1);
+  return await db.transaction(async (tx) => {
+    // 연타나 재전송으로 동시에 도착해도 하나로 합치도록 신고자 행을 잠근다.
+    const [reporter] = await tx
+      .select({ identityStatus: users.identityStatus })
+      .from(users)
+      .where(eq(users.id, params.userId))
+      .for('update');
+    if (reporter == null || reporter.identityStatus === 'deleted') {
+      throw new AppError('USER_DELETED');
+    }
 
-  if (existing != null) {
-    return { id: existing.id, status: existing.status as ReportStatus, merged: true };
-  }
+    // 같은 사용자가 같은 문항을 다시 신고하면 새로 만들지 않고 기존 접수를 돌려준다.
+    const [existing] = await tx
+      .select({ id: questionReports.id, status: questionReports.status })
+      .from(questionReports)
+      .where(
+        and(
+          eq(questionReports.questionRevisionId, params.questionRevisionId),
+          eq(questionReports.reporterUserId, params.userId),
+          eq(questionReports.status, 'open'),
+        ),
+      )
+      .limit(1);
 
-  const [created] = await db
-    .insert(questionReports)
-    .values({
-      questionRevisionId: params.questionRevisionId,
-      reporterUserId: params.userId,
-      reason: params.reason,
-      ...(params.detail == null ? {} : { detail: params.detail }),
-    })
-    .returning({ id: questionReports.id, status: questionReports.status });
+    if (existing != null) {
+      return { id: existing.id, status: existing.status as ReportStatus, merged: true };
+    }
 
-  if (created == null) throw new AppError('INTERNAL_ERROR');
+    const [created] = await tx
+      .insert(questionReports)
+      .values({
+        questionRevisionId: params.questionRevisionId,
+        reporterUserId: params.userId,
+        reason: params.reason,
+        ...(params.detail == null ? {} : { detail: params.detail }),
+      })
+      .returning({ id: questionReports.id, status: questionReports.status });
 
-  return { id: created.id, status: created.status as ReportStatus, merged: false };
+    if (created == null) throw new AppError('INTERNAL_ERROR');
+
+    return { id: created.id, status: created.status as ReportStatus, merged: false };
+  });
 }
 
 export interface AdminReportItem {
@@ -129,21 +147,23 @@ export async function updateReportStatus(params: {
   status: ReportStatus;
   adminId: string;
 }): Promise<{ id: string; status: string }> {
-  const [current] = await db
-    .select({ id: questionReports.id, status: questionReports.status })
-    .from(questionReports)
-    .where(eq(questionReports.id, params.reportId))
-    .limit(1);
-
-  if (current == null) throw new AppError('NOT_FOUND');
-
-  if (RESOLVED_STATUSES.has(current.status)) {
-    throw new AppError('STATE_CONFLICT', { userMessage: '이미 처리된 신고예요.' });
-  }
-
   const resolved = RESOLVED_STATUSES.has(params.status);
 
   const updated = await db.transaction(async (tx) => {
+    // 검사와 변경 사이에 다른 관리자가 처리한 신고를 다시 열지 않도록 행을 잠근다.
+    const [current] = await tx
+      .select({ id: questionReports.id, status: questionReports.status })
+      .from(questionReports)
+      .where(eq(questionReports.id, params.reportId))
+      .limit(1)
+      .for('update');
+
+    if (current == null) throw new AppError('NOT_FOUND');
+
+    if (RESOLVED_STATUSES.has(current.status)) {
+      throw new AppError('STATE_CONFLICT', { userMessage: '이미 처리된 신고예요.' });
+    }
+
     const [row] = await tx
       .update(questionReports)
       .set({
@@ -182,7 +202,31 @@ export async function publishCorrection(params: {
   message: string;
   adminId: string;
 }): Promise<{ id: string }> {
+  const revisionIds = [
+    ...new Set([params.fromRevisionId, params.toRevisionId].filter((id) => id != null)),
+  ];
+
   const created = await db.transaction(async (tx) => {
+    const [question] = await tx
+      .select({ id: questions.id })
+      .from(questions)
+      .where(eq(questions.id, params.questionId));
+    if (question == null) throw new AppError('NOT_FOUND');
+
+    // 없는 revision 이나 다른 문항의 revision 을 안내에 연결하지 않는다.
+    if (revisionIds.length > 0) {
+      const found = await tx
+        .select({ id: questionRevisions.id })
+        .from(questionRevisions)
+        .where(
+          and(
+            eq(questionRevisions.questionId, params.questionId),
+            inArray(questionRevisions.id, revisionIds),
+          ),
+        );
+      if (found.length !== revisionIds.length) throw new AppError('NOT_FOUND');
+    }
+
     const [row] = await tx
       .insert(correctionNotices)
       .values({

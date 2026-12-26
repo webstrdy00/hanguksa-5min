@@ -81,8 +81,15 @@ export async function requestDeletion(
       .limit(1)
       .for('update');
 
-    if (user == null) throw new AppError('NOT_FOUND');
-    if (user.identityStatus === 'deleted') {
+    if (user == null || user.identityStatus === 'deleted') {
+      // 원장에 기록한 뒤 워커나 동시 요청이 먼저 처리했다. 탈퇴는 접수됐으므로 그 작업을 돌려준다.
+      const [accepted] = await tx
+        .select({ id: deletionJobs.id })
+        .from(deletionJobs)
+        .where(eq(deletionJobs.subjectUserId, userId))
+        .orderBy(deletionJobs.id)
+        .limit(1);
+      if (accepted != null) return accepted.id;
       throw new AppError('STATE_CONFLICT', { userMessage: '이미 삭제 요청이 접수됐어요.' });
     }
 

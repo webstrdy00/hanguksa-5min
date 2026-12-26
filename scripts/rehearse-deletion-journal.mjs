@@ -299,8 +299,6 @@ try {
       const { insertAdmin, createQuestionPool } = await import('./src/db/test-helpers.ts');
       const reviewer = await insertAdmin(main);
       await createQuestionPool(main, reviewer, 6);
-      await main\`insert into feature_flags (key, enabled, description)
-        values ('daily_study', true, 'MOCK'), ('question_report', true, 'MOCK')\`;
       const app = await buildApp();
       try {
         const { token } = await issueAccessToken('${oldId}');

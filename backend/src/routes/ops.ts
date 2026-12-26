@@ -17,7 +17,11 @@ import {
   listFlags,
   setFlag,
 } from '../services/feature-flags.ts';
-import { runPendingMasteryRecalcJobs } from '../services/mastery-jobs.ts';
+import {
+  countFailedMasteryRecalcJobs,
+  retryFailedMasteryRecalcJobs,
+  runPendingMasteryRecalcJobs,
+} from '../services/mastery-jobs.ts';
 
 /**
  * 오류 제보 · 정정 안내 · 기능 플래그 (07 §9, 08 §2, 공통 02 §7).
@@ -38,7 +42,7 @@ const READ_ROLES = ['reviewer', 'editor', 'admin'] as const;
 const reportSchema = z.object({
   reason: z.enum(REPORT_REASONS),
   // 사용자가 고른 답은 받지 않는다 (08 §2). 보충 설명만 선택적으로 받는다.
-  detail: z.string().min(2).max(500).optional(),
+  detail: z.string().trim().min(1).max(500).optional(),
 });
 
 const reportListSchema = z.object({
@@ -57,6 +61,9 @@ const correctionSchema = z.object({
 });
 
 const flagPatchSchema = z.object({ enabled: z.boolean() });
+
+/** 실패한 작업은 원인을 확인한 운영자가 명시했을 때만 다시 돌린다. */
+const recalcRunSchema = z.object({ retryFailed: z.boolean().default(false) });
 
 function invalidRequest(error: z.ZodError): AppError {
   return new AppError('INVALID_REQUEST', {
@@ -197,8 +204,18 @@ export function registerOpsRoutes(app: AppInstance): void {
     { preHandler: authenticateAdmin },
     async (request) => {
       requireRole(request, WRITE_ROLES);
+
+      const parsed = recalcRunSchema.safeParse(request.body ?? {});
+      if (!parsed.success) throw invalidRequest(parsed.error);
+
+      const retriedJobs = parsed.data.retryFailed ? await retryFailedMasteryRecalcJobs() : 0;
       const results = await runPendingMasteryRecalcJobs();
-      return { processedJobs: results.length, results };
+      return {
+        processedJobs: results.length,
+        retriedJobs,
+        failedJobs: await countFailedMasteryRecalcJobs(),
+        results,
+      };
     },
   );
 }

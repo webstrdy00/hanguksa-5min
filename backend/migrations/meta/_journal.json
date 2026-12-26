@@ -57,6 +57,13 @@
       "when": 1797167834793,
       "tag": "0007_extra_practice_rounds",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798209514610,
+      "tag": "0008_kill_switch_flags",
+      "breakpoints": true
     }
   ]
 }

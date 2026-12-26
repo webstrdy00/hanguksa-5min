@@ -418,3 +418,63 @@ describe('추가 연습 구성 (AGENTS.md §9 #19: 취약 1 + 신규 4)', () => 
     ]);
   });
 });
+
+describe('취약 슬롯과 복습 간격 (1/3/7)', () => {
+  const dueLater = new Date(NOW.getTime() + 2 * 86_400_000);
+  const mastery: MasterySnapshot[] = [
+    { era: 'modern', topic: 'society', seenCount: 10, correctCount: 1 },
+  ];
+  const fillers = ['a', 'b', 'c', 'd', 'e'].map((id) => question(id));
+
+  it('복습 기한 전인 문항 대신 다른 문항을 배정한다', () => {
+    const waiting = question('waiting', { era: 'modern', topic: 'society' });
+    const graduated = question('graduated', { era: 'modern', topic: 'society' });
+    const result = selectDailySet(
+      input({
+        pool: [waiting, graduated, ...fillers],
+        states: [
+          // 오래전에 봤지만 기한이 이틀 남았다.
+          { canonicalQuestionId: 'q-waiting', reviewDueAt: dueLater, lastSeenAt: daysAgo(5) },
+          { canonicalQuestionId: 'q-graduated', reviewDueAt: null, lastSeenAt: daysAgo(2) },
+        ],
+        mastery,
+      }),
+    );
+
+    expect(result.find((slot) => slot.slotSource === 'weak')?.canonicalQuestionId).toBe(
+      'q-graduated',
+    );
+    expect(result.map((slot) => slot.canonicalQuestionId)).not.toContain('q-waiting');
+  });
+
+  it('취약 영역이 모두 복습 기한 전이면 신규로 채운다', () => {
+    const result = selectDailySet(
+      input({
+        pool: [question('waiting', { era: 'modern', topic: 'society' }), ...fillers],
+        states: [
+          { canonicalQuestionId: 'q-waiting', reviewDueAt: dueLater, lastSeenAt: daysAgo(5) },
+        ],
+        mastery,
+      }),
+    );
+
+    expect(result).toHaveLength(SESSION_SIZE);
+    expect(result.map((slot) => slot.canonicalQuestionId)).not.toContain('q-waiting');
+  });
+
+  it('다른 후보가 없으면 5문제를 채우려고 기한 전 문항도 쓴다', () => {
+    const pool = fillers;
+    const result = selectDailySet(
+      input({
+        pool,
+        states: pool.map((row) => ({
+          canonicalQuestionId: row.canonicalQuestionId,
+          reviewDueAt: dueLater,
+          lastSeenAt: daysAgo(1),
+        })),
+      }),
+    );
+
+    expect(result).toHaveLength(SESSION_SIZE);
+  });
+});
