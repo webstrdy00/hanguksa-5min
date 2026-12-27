@@ -230,20 +230,32 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
           return (
             <>
               <Section>
-                <div style={{ paddingTop: 40, textAlign: 'center' }}>
+                <div className="score-summary">
                   {/* 스크린리더가 화면 제목으로 찾을 수 있게 제목 요소로 둔다. */}
                   <h1
                     style={{
                       color: colors.textSecondary,
                       fontSize: 15,
-                      fontWeight: 400,
-                      margin: '0 0 8px',
+                      fontWeight: 600,
+                      margin: '0 0 16px',
                     }}
                   >
                     {isPractice ? `추가 연습 ${data.session.practiceRound}회 결과` : '오늘의 결과'}
                   </h1>
                   {validCount > 0 ? (
-                    <p style={{ fontSize: 40, fontWeight: 700, margin: 0, lineHeight: 1.1 }}>
+                    <p className="score-mark">
+                      <svg viewBox="0 0 120 120" aria-hidden="true">
+                        <circle cx="60" cy="60" r="54" stroke={colors.surfaceMuted} />
+                        <circle
+                          cx="60"
+                          cy="60"
+                          r="54"
+                          transform="rotate(-90 60 60)"
+                          pathLength={validCount}
+                          strokeDasharray={`${score} ${validCount}`}
+                          stroke={colors.primaryAccessible}
+                        />
+                      </svg>
                       {score}
                       <span style={{ fontSize: 22, color: colors.textSecondary }}>
                         {' '}
@@ -270,21 +282,12 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
                     </>
                   )}
                   {streakDays != null && (
-                    <p style={{ marginTop: 12 }}>
+                    <p style={{ margin: '16px 0 0' }}>
                       <StatusTag tone="correct">연속 학습 {streakDays}일째</StatusTag>
                     </p>
                   )}
                 </div>
               </Section>
-
-              {/* 공유는 오늘 학습 결과에만 둔다. 추가 연습 결과에는 없다 (AGENTS §9 #22). */}
-              {!isPractice && (
-                <Section>
-                  <div style={{ marginTop: 20 }}>
-                    <ShareResultButton streakDays={streakDays} />
-                  </div>
-                </Section>
-              )}
 
               {voidedCount > 0 && (
                 <Section>
@@ -368,10 +371,10 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
                                 alignItems: 'center',
                                 minHeight: 44,
                                 padding: '0 14px',
-                                borderRadius: 999,
+                                borderRadius: 12,
                                 border: `1px solid ${colors.border}`,
                                 background: colors.white,
-                                color: colors.textStrong,
+                                color: colors.primaryAccessible,
                                 fontSize: 15,
                                 fontWeight: 600,
                                 textDecoration: 'none',
@@ -383,6 +386,15 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
                         ))}
                       </ul>
                     )}
+                  </div>
+                </Section>
+              )}
+
+              {/* 공유는 오늘 학습 결과에만 둔다. 추가 연습 결과에는 없다 (AGENTS §9 #22). */}
+              {!isPractice && (
+                <Section>
+                  <div style={{ marginTop: 20 }}>
+                    <ShareResultButton streakDays={streakDays} />
                   </div>
                 </Section>
               )}

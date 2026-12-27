@@ -249,6 +249,88 @@ describe('신규 문항 규칙 (07 §2 슬롯 3)', () => {
   });
 });
 
+describe('신규 문항의 시대 균형 (07 §2 사용자 확정 2026-12-26)', () => {
+  const eraOf = (pool: PoolQuestion[], result: { canonicalQuestionId: string }[]) =>
+    result.map(
+      (slot) => pool.find((row) => row.canonicalQuestionId === slot.canonicalQuestionId)?.era,
+    );
+
+  it('기록이 없는 사용자의 첫 세트는 id 순서가 한 시대에 몰려 있어도 서로 다른 5개 시대다', () => {
+    const pool = (['prehistoric', 'ancient', 'goryeo', 'modern', 'joseon_late'] as const).flatMap(
+      (era, eraIndex) =>
+        (['politics', 'economy', 'society', 'culture', 'heritage'] as const).map((topic, i) =>
+          question(`${eraIndex}${i}`, { era, topic }),
+        ),
+    );
+
+    const result = selectDailySet(input({ pool }));
+
+    expect(new Set(eraOf(pool, result)).size).toBe(5);
+  });
+
+  it('같은 세트에 복습으로 고른 시대도 노출로 센다', () => {
+    const pool = [
+      question('a-review', { era: 'prehistoric', topic: 'heritage' }),
+      question('b', { era: 'prehistoric', topic: 'politics' }),
+      question('c', { era: 'ancient' }),
+      question('d', { era: 'modern' }),
+      question('e', { era: 'joseon_late' }),
+      question('f', { era: 'enlightenment' }),
+    ];
+    const states: UserQuestionSnapshot[] = [
+      { canonicalQuestionId: 'q-a-review', reviewDueAt: daysAgo(1), lastSeenAt: daysAgo(2) },
+    ];
+
+    const result = selectDailySet(input({ pool, states }));
+
+    expect(result.map((slot) => slot.canonicalQuestionId)).toEqual([
+      'q-a-review',
+      'q-c',
+      'q-d',
+      'q-e',
+      'q-f',
+    ]);
+  });
+
+  it('문항이 적은 시대는 적게 풀었어도 문항 수 대비 많이 풀었으면 뒤로 미룬다', () => {
+    const pool = [
+      question('a-small-1', { era: 'prehistoric', topic: 'culture' }),
+      question('a-small-2', { era: 'prehistoric', topic: 'culture' }),
+      ...Array.from({ length: 10 }, (_, i) => question(`b-large-${i}`, { era: 'ancient' })),
+    ];
+    // 선사 1/2 = 0.5, 고대 2/10 = 0.2
+    const mastery: MasterySnapshot[] = [
+      { era: 'prehistoric', topic: 'culture', seenCount: 1, correctCount: 1 },
+      { era: 'ancient', topic: 'politics', seenCount: 2, correctCount: 2 },
+    ];
+
+    const result = selectDailySet(input({ pool, mastery }));
+
+    expect(eraOf(pool, result).slice(0, 3)).toEqual(['ancient', 'ancient', 'ancient']);
+  });
+
+  it('같은 시대 안에서는 세트에 이미 고른 주제를 뒤로 미룬다', () => {
+    const pool = [
+      question('a1', { topic: 'politics' }),
+      question('a2', { topic: 'politics' }),
+      question('a3', { topic: 'politics' }),
+      question('b1', { topic: 'economy' }),
+      question('c1', { topic: 'culture' }),
+      question('c2', { topic: 'culture' }),
+    ];
+
+    const result = selectDailySet(input({ pool }));
+
+    expect(result.map((slot) => slot.canonicalQuestionId)).toEqual([
+      'q-a1',
+      'q-b1',
+      'q-c1',
+      'q-a2',
+      'q-c2',
+    ]);
+  });
+});
+
 describe('재현성과 중복 방지 (08 §4)', () => {
   const pool = [
     question('a', { difficulty: 1 }),

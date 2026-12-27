@@ -150,9 +150,19 @@ function selectSet(input: SchedulerInput, plan: SlotPlan): SelectedSlot[] {
     stateByCanonical.set(state.canonicalQuestionId, state);
   }
 
+  // 신규 정렬용 노출량. 숙련도 기록에서 시작해 이번 세트에 고른 문항을 더해 간다.
+  const exposureByEra = new Map<string, number>();
   const exposureByArea = new Map<string, number>();
-  for (const row of mastery) {
-    exposureByArea.set(areaKey(row.era, row.topic), row.seenCount);
+  const addExposure = (era: string, topic: string, count: number): void => {
+    const area = areaKey(era, topic);
+    exposureByEra.set(era, (exposureByEra.get(era) ?? 0) + count);
+    exposureByArea.set(area, (exposureByArea.get(area) ?? 0) + count);
+  };
+  for (const row of mastery) addExposure(row.era, row.topic, row.seenCount);
+
+  const poolSizeByEra = new Map<string, number>();
+  for (const question of pool) {
+    poolSizeByEra.set(question.era, (poolSizeByEra.get(question.era) ?? 0) + 1);
   }
 
   /** 복습 기한이 아직 오지 않은 문항 */
@@ -167,6 +177,7 @@ function selectSet(input: SchedulerInput, plan: SlotPlan): SelectedSlot[] {
   const take = (question: PoolQuestion, slotSource: SlotSource): void => {
     picked.add(question.canonicalQuestionId);
     chosen.push({ slotSource, question });
+    addExposure(question.era, question.topic, 1);
   };
 
   // ---------------------------------------------------------------------------
@@ -214,39 +225,38 @@ function selectSet(input: SchedulerInput, plan: SlotPlan): SelectedSlot[] {
       return compareId(left.topic, right.topic);
     });
 
-  const orderCandidates = (candidates: PoolQuestion[]): PoolQuestion[] =>
-    [...candidates].sort((left, right) => {
-      const leftSeen = stateByCanonical.get(left.canonicalQuestionId)?.lastSeenAt ?? null;
-      const rightSeen = stateByCanonical.get(right.canonicalQuestionId)?.lastSeenAt ?? null;
+  /** 취약·신규 공통: 미노출 우선 → 오래전에 본 순 → 난이도 선호 → id */
+  const compareCandidates = (left: PoolQuestion, right: PoolQuestion): number => {
+    const leftSeen = stateByCanonical.get(left.canonicalQuestionId)?.lastSeenAt ?? null;
+    const rightSeen = stateByCanonical.get(right.canonicalQuestionId)?.lastSeenAt ?? null;
 
-      // 한 번도 안 본 문항을 먼저 쓴다.
-      if (leftSeen == null && rightSeen != null) return -1;
-      if (leftSeen != null && rightSeen == null) return 1;
-      if (leftSeen != null && rightSeen != null) {
-        const seenDiff = leftSeen.getTime() - rightSeen.getTime();
-        if (seenDiff !== 0) return seenDiff;
-      }
+    // 한 번도 안 본 문항을 먼저 쓴다.
+    if (leftSeen == null && rightSeen != null) return -1;
+    if (leftSeen != null && rightSeen == null) return 1;
+    if (leftSeen != null && rightSeen != null) {
+      const seenDiff = leftSeen.getTime() - rightSeen.getTime();
+      if (seenDiff !== 0) return seenDiff;
+    }
 
-      const rankDiff =
-        difficultyRank(targetGrade, left.difficulty) -
-        difficultyRank(targetGrade, right.difficulty);
-      if (rankDiff !== 0) return rankDiff;
+    const rankDiff =
+      difficultyRank(targetGrade, left.difficulty) - difficultyRank(targetGrade, right.difficulty);
+    if (rankDiff !== 0) return rankDiff;
 
-      return compareId(left.canonicalQuestionId, right.canonicalQuestionId);
-    });
+    return compareId(left.canonicalQuestionId, right.canonicalQuestionId);
+  };
 
   const takeFromWeakAreas = (limit: number): void => {
     for (const area of weakAreas) {
       if (limit <= 0) break;
-      const candidates = orderCandidates(
-        pool.filter(
+      const candidates = pool
+        .filter(
           (question) =>
             !picked.has(question.canonicalQuestionId) &&
             !isAwaitingReview(question) &&
             question.era === area.era &&
             question.topic === area.topic,
-        ),
-      );
+        )
+        .sort(compareCandidates);
       const chosenQuestion = candidates[0];
       if (chosenQuestion == null) continue;
       take(chosenQuestion, 'weak');
@@ -261,45 +271,45 @@ function selectSet(input: SchedulerInput, plan: SlotPlan): SelectedSlot[] {
   // ---------------------------------------------------------------------------
   const recentThreshold = new Date(now.getTime() - RECENT_EXPOSURE_DAYS * 86_400_000);
 
-  const orderNewCandidates = (candidates: PoolQuestion[]): PoolQuestion[] =>
-    [...candidates].sort((left, right) => {
-      // 사용자가 덜 본 영역을 먼저 채운다.
-      const leftExposure = exposureByArea.get(areaKey(left.era, left.topic)) ?? 0;
-      const rightExposure = exposureByArea.get(areaKey(right.era, right.topic)) ?? 0;
-      if (leftExposure !== rightExposure) return leftExposure - rightExposure;
+  const compareNew = (left: PoolQuestion, right: PoolQuestion): number => {
+    // 시대 균형: 문항 수에 비해 덜 본 시대를 먼저 채운다 (AGENTS.md §9 #7, 2026-12-26 확정).
+    // seen/size 비교를 나눗셈 없이 한다.
+    const eraDiff =
+      (exposureByEra.get(left.era) ?? 0) * (poolSizeByEra.get(right.era) ?? 0) -
+      (exposureByEra.get(right.era) ?? 0) * (poolSizeByEra.get(left.era) ?? 0);
+    if (eraDiff !== 0) return eraDiff;
 
-      const leftSeen = stateByCanonical.get(left.canonicalQuestionId)?.lastSeenAt ?? null;
-      const rightSeen = stateByCanonical.get(right.canonicalQuestionId)?.lastSeenAt ?? null;
-      if (leftSeen == null && rightSeen != null) return -1;
-      if (leftSeen != null && rightSeen == null) return 1;
-      if (leftSeen != null && rightSeen != null) {
-        const seenDiff = leftSeen.getTime() - rightSeen.getTime();
-        if (seenDiff !== 0) return seenDiff;
-      }
+    // 같은 비율이면 사용자가 덜 본 시대×주제를 먼저 채운다.
+    const leftExposure = exposureByArea.get(areaKey(left.era, left.topic)) ?? 0;
+    const rightExposure = exposureByArea.get(areaKey(right.era, right.topic)) ?? 0;
+    if (leftExposure !== rightExposure) return leftExposure - rightExposure;
 
-      const rankDiff =
-        difficultyRank(targetGrade, left.difficulty) -
-        difficultyRank(targetGrade, right.difficulty);
-      if (rankDiff !== 0) return rankDiff;
+    return compareCandidates(left, right);
+  };
 
-      return compareId(left.canonicalQuestionId, right.canonicalQuestionId);
-    });
+  /** 고를 때마다 노출량이 바뀌므로 한 번에 정렬하지 않고 한 문항씩 고른다. */
+  const takeNew = (candidates: PoolQuestion[], limit: number): void => {
+    const remaining = new Set(candidates);
+    while (limit > 0 && remaining.size > 0) {
+      const best = [...remaining].reduce((left, right) =>
+        compareNew(right, left) < 0 ? right : left,
+      );
+      take(best, 'new');
+      remaining.delete(best);
+      limit -= 1;
+    }
+  };
 
   const takeFromNew = (limit: number): void => {
-    const candidates = orderNewCandidates(
+    takeNew(
       pool.filter((question) => {
         if (picked.has(question.canonicalQuestionId)) return false;
         const state = stateByCanonical.get(question.canonicalQuestionId);
         if (state == null) return true;
         return state.lastSeenAt.getTime() < recentThreshold.getTime();
       }),
+      limit,
     );
-
-    for (const question of candidates) {
-      if (limit <= 0) break;
-      take(question, 'new');
-      limit -= 1;
-    }
   };
 
   takeFromNew(plan.new);
@@ -316,14 +326,11 @@ function selectSet(input: SchedulerInput, plan: SlotPlan): SelectedSlot[] {
   // 그래도 부족하면 최근 30일 제한을 풀고 오래 안 본 순서로 채운다. 복습 기한 전 문항은 맨 뒤다.
   if (chosen.length < SESSION_SIZE) {
     const remaining = pool.filter((question) => !picked.has(question.canonicalQuestionId));
-    const relaxed = [
-      ...orderNewCandidates(remaining.filter((question) => !isAwaitingReview(question))),
-      ...orderNewCandidates(remaining.filter(isAwaitingReview)),
-    ];
-    for (const question of relaxed) {
-      if (chosen.length >= SESSION_SIZE) break;
-      take(question, 'new');
-    }
+    takeNew(
+      remaining.filter((question) => !isAwaitingReview(question)),
+      SESSION_SIZE - chosen.length,
+    );
+    takeNew(remaining.filter(isAwaitingReview), SESSION_SIZE - chosen.length);
   }
 
   return chosen.slice(0, SESSION_SIZE).map((entry, index) => ({

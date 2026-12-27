@@ -272,10 +272,10 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     gap: 8,
-                    paddingTop: 20,
+                    paddingTop: 12,
                   }}
                 >
-                  <span style={{ fontSize: 15, color: colors.textSecondary }}>
+                  <span className="question-position">
                     {isPractice && `추가 연습 ${data.session.practiceRound}회 · `}
                     {cursor + 1} / {items.length}
                   </span>
@@ -285,7 +285,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                     style={{
                       minHeight: MIN_TOUCH_SIZE,
                       padding: '0 12px',
-                      borderRadius: 8,
+                      borderRadius: 12,
                       border: `1px solid ${colors.border}`,
                       background: colors.surfaceMuted,
                       color: colors.textSecondary,
@@ -305,7 +305,12 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                   aria-valuemax={items.length}
                   aria-valuenow={cursor + 1}
                   aria-valuetext={`${items.length}문제 중 ${cursor + 1}번째`}
-                  style={{ height: 4, background: colors.border, borderRadius: 2, marginTop: 8 }}
+                  style={{
+                    height: 6,
+                    background: colors.surfaceMuted,
+                    borderRadius: 4,
+                    marginTop: 8,
+                  }}
                 >
                   <div
                     style={{
@@ -345,10 +350,10 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                       ref={promptRef}
                       tabIndex={-1}
                       style={{
-                        fontSize: 19,
+                        fontSize: 20,
                         fontWeight: 700,
                         lineHeight: 1.5,
-                        margin: '12px 0 20px',
+                        margin: '12px 0 16px',
                         outline: 'none',
                       }}
                     >
@@ -357,7 +362,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
 
                     <fieldset
                       disabled={showExplanation || submitAnswer.isPending || needsSessionRefresh}
-                      style={{ border: 'none', padding: 0, margin: 0 }}
+                      className="answer-options"
                     >
                       <legend className="sr-only">선택지</legend>
                       {current.choices.map((choice, index) => {
@@ -368,67 +373,30 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                         return (
                           <label
                             key={`${current.questionRevisionId}-${index}`}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'flex-start',
-                              gap: 10,
-                              padding: '12px 16px',
-                              boxSizing: 'border-box',
-                              marginBottom: 8,
-                              minHeight: MIN_TOUCH_SIZE,
-                              borderRadius: 12,
-                              border: `1px solid ${
-                                isAnswer
-                                  ? colors.primaryAccessible
-                                  : isWrongPick
-                                    ? colors.danger
-                                    : isChosen
-                                      ? colors.primary
-                                      : colors.border
-                              }`,
-                              background: isAnswer
-                                ? colors.surfaceAccent
+                            className="answer-option"
+                            data-state={
+                              isAnswer
+                                ? 'correct'
                                 : isWrongPick
-                                  ? colors.surfaceDanger
-                                  : colors.white,
-                              cursor: showExplanation ? 'default' : 'pointer',
-                            }}
+                                  ? 'wrong'
+                                  : isChosen
+                                    ? 'selected'
+                                    : undefined
+                            }
                           >
                             <input
                               type="radio"
                               name={`choice-${current.questionRevisionId}`}
                               checked={isChosen}
                               onChange={() => setSelected(index)}
-                              style={{ width: 20, height: 20, marginTop: 2, flexShrink: 0 }}
+                              className="sr-only"
                             />
-                            {/*
-                              태그를 글 아래에 둔다. 같은 줄 오른쪽에 두면 채점 순간 글 폭이 줄어
-                              이미 읽은 선택지가 다시 줄바꿈되고 아래 칸이 밀린다.
-                            */}
-                            <span
-                              style={{
-                                flex: 1,
-                                minWidth: 0,
-                                display: 'flex',
-                                flexDirection: 'column',
-                                alignItems: 'flex-start',
-                                gap: 6,
-                              }}
-                            >
-                              <span style={{ fontSize: 15, lineHeight: 1.5 }}>
-                                <span
-                                  aria-hidden="true"
-                                  style={{
-                                    fontWeight: 600,
-                                    color: colors.textSecondary,
-                                    marginRight: 6,
-                                  }}
-                                >
-                                  {choiceNumber(index)}
-                                </span>
-                                {choice}
-                              </span>
-                              {/* 색만으로 구분하지 않는다 */}
+                            <span className="answer-number" aria-hidden="true">
+                              {isChosen && !showExplanation ? index + 1 : choiceNumber(index)}
+                            </span>
+                            {/* 긴 보기에서는 표시만 다음 줄로 보내 읽던 문장의 폭을 유지한다. */}
+                            <span className="answer-body">
+                              <span className="answer-text">{choice}</span>
                               {isAnswer && <StatusTag tone="correct">정답</StatusTag>}
                               {isWrongPick && <StatusTag tone="wrong">내 선택</StatusTag>}
                             </span>
@@ -440,19 +408,7 @@ export function StudyScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Eleme
                 )}
 
                 {showExplanation && !current.voided && (
-                  <div
-                    ref={explanationRef}
-                    tabIndex={-1}
-                    style={{
-                      marginTop: 20,
-                      padding: 16,
-                      borderRadius: 12,
-                      background: colors.surfaceSubtle,
-                      outline: 'none',
-                      // 하단 고정 버튼에 해설 끝이 가리지 않게 여유를 둔다.
-                      scrollMarginBottom: 96,
-                    }}
-                  >
+                  <div ref={explanationRef} tabIndex={-1} className="answer-explanation">
                     <StatusTag tone={isCorrect === true ? 'correct' : 'wrong'}>
                       {isCorrect === true ? '맞았어요' : '틀렸어요'}
                     </StatusTag>
