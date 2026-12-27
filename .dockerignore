@@ -7,7 +7,23 @@
 !backend/package.json
 !backend/tsconfig.json
 !backend/tsconfig.build.json
-!backend/src/**/*.ts
+
+# 기존 Docker 빌더가 하위 폴더를 건너뛰지 않도록 소스 경로를 명시한다.
+# 새 소스 폴더를 만들면 해당 경로도 이 목록에 추가한다.
+!backend/src/*.ts
+!backend/src/admin/*.ts
+!backend/src/auth/*.ts
+!backend/src/config/*.ts
+!backend/src/db/*.ts
+!backend/src/db/schema/*.ts
+!backend/src/deletion-journal/*.ts
+!backend/src/domain/*.ts
+!backend/src/http/*.ts
+!backend/src/jobs/*.ts
+!backend/src/lib/*.ts
+!backend/src/observability/*.ts
+!backend/src/routes/*.ts
+!backend/src/services/*.ts
 
 # Drizzle 실행에는 SQL과 적용 순서를 담은 저널이 필요하다.
 !backend/migrations/*.sql
