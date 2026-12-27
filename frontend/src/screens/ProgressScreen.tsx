@@ -32,7 +32,7 @@ export function ProgressScreen(): JSX.Element {
   return (
     <Screen>
       <Section>
-        <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0, paddingTop: 20 }}>학습현황</h1>
+        <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0, paddingTop: 24 }}>학습현황</h1>
       </Section>
 
       <AsyncBoundary
@@ -71,7 +71,7 @@ export function ProgressScreen(): JSX.Element {
             </Section>
 
             <Section>
-              <h2 style={{ fontSize: 16, fontWeight: 700, margin: '28px 0 12px' }}>최근 7일</h2>
+              <h2 style={{ fontSize: 18, fontWeight: 700, margin: '24px 0 12px' }}>최근 7일</h2>
               <ul
                 style={{
                   display: 'flex',
@@ -132,7 +132,7 @@ export function ProgressScreen(): JSX.Element {
             </Section>
 
             <Section>
-              <h2 style={{ fontSize: 16, fontWeight: 700, margin: '28px 0 12px' }}>시대별 기록</h2>
+              <h2 style={{ fontSize: 18, fontWeight: 700, margin: '24px 0 12px' }}>시대별 기록</h2>
               <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 24px' }}>
                 {data.eras.map((era) => (
                   <EraRow key={era.era} era={era} />
@@ -148,39 +148,29 @@ export function ProgressScreen(): JSX.Element {
 
 function SummaryCard({ label, value }: { label: string; value: string }): JSX.Element {
   return (
-    <div style={{ padding: 16, borderRadius: 12, background: colors.surfaceSubtle }}>
+    <div className="progress-stat">
       <p style={{ color: colors.textSecondary, fontSize: 13, margin: 0 }}>{label}</p>
-      <p style={{ margin: '4px 0 0', fontSize: 20, fontWeight: 700 }}>{value}</p>
+      <p style={{ margin: '4px 0 0', fontSize: 22, fontWeight: 700 }}>{value}</p>
     </div>
   );
 }
 
 function EraRow({ era }: { era: EraProgress }): JSX.Element {
   const label = ERA_LABELS[era.era] ?? era.era;
-  const insufficient = era.status === 'insufficient_data';
+  const insufficient = era.status === 'insufficient_data' || era.accuracyPercent == null;
 
   return (
-    <li
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: 12,
-        padding: '14px 0',
-        borderBottom: `1px solid ${colors.surfaceMuted}`,
-      }}
-    >
-      <span style={{ fontSize: 15, fontWeight: 600 }}>{label}</span>
-
-      <span style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-        <span style={{ fontSize: 13, color: colors.textSecondary }}>{era.seenCount}문항</span>
+    <li className="era-row">
+      <div className="era-name">
+        <span>{label}</span>
+        <span>{era.seenCount}문항</span>
+      </div>
+      <div className="era-data">
         {insufficient ? (
           // 07 §3: 표본이 적으면 퍼센트를 만들어 보여주지 않는다.
           <StatusTag tone="neutral">데이터 부족</StatusTag>
         ) : (
           <>
-            <span style={{ fontSize: 15, fontWeight: 700 }}>{era.accuracyPercent}%</span>
             {era.status === 'weak' && (
               // 취약 표시에서 바로 그 시대 미복습 오답으로 간다 (IMPROVEMENTS #6).
               <Link
@@ -207,9 +197,30 @@ function EraRow({ era }: { era: EraProgress }): JSX.Element {
                 </svg>
               </Link>
             )}
+            <span className="era-rate" aria-hidden="true">
+              {era.accuracyPercent}%
+            </span>
           </>
         )}
-      </span>
+      </div>
+      {!insufficient && era.accuracyPercent != null && (
+        <span
+          className="era-track"
+          role="meter"
+          aria-label={`${label} 정답률`}
+          aria-valuenow={era.accuracyPercent}
+          aria-valuetext={`${era.accuracyPercent}%`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <span
+            style={{
+              width: `${era.accuracyPercent}%`,
+              background: era.status === 'weak' ? colors.warningText : colors.primaryAccessible,
+            }}
+          />
+        </span>
+      )}
     </li>
   );
 }

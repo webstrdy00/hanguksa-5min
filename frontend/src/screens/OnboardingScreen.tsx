@@ -76,7 +76,7 @@ export function OnboardingScreen(): JSX.Element {
   return (
     <Screen hasBottomCta={exams.data != null}>
       <Section>
-        <h1 style={{ fontSize: 24, fontWeight: 700, margin: '32px 0 8px', lineHeight: 1.35 }}>
+        <h1 style={{ fontSize: 24, fontWeight: 700, margin: '20px 0 8px', lineHeight: 1.35 }}>
           {!hasGoal ? (
             <>
               시험일까지
@@ -123,10 +123,10 @@ export function OnboardingScreen(): JSX.Element {
           {() => (
             <>
               <Section>
-                <h2 style={{ fontSize: 17, fontWeight: 700, margin: '28px 0 12px' }}>
+                <h2 style={{ fontSize: 17, fontWeight: 700, margin: '20px 0 8px' }}>
                   목표 급수를 골라주세요
                 </h2>
-                <fieldset style={{ border: 'none', padding: 0, margin: 0 }}>
+                <fieldset className="goal-options">
                   <legend className="sr-only">목표 급수</legend>
                   {GRADES.map((item) => (
                     <label
@@ -135,8 +135,8 @@ export function OnboardingScreen(): JSX.Element {
                         display: 'flex',
                         alignItems: 'center',
                         gap: 12,
-                        minHeight: 64,
-                        padding: '12px 16px',
+                        minHeight: 60,
+                        padding: '8px 12px',
                         boxSizing: 'border-box',
                         marginBottom: 8,
                         borderRadius: 12,
@@ -151,7 +151,7 @@ export function OnboardingScreen(): JSX.Element {
                         name="grade"
                         checked={chosenGrade === item.value}
                         onChange={() => setGrade(item.value)}
-                        style={{ width: 20, height: 20, flexShrink: 0 }}
+                        style={{ width: 20, height: 20, flexShrink: 0, margin: 0 }}
                       />
                       <span>
                         <strong style={{ display: 'block', fontSize: 16 }}>
@@ -169,7 +169,7 @@ export function OnboardingScreen(): JSX.Element {
               </Section>
 
               <Section>
-                <h2 style={{ fontSize: 17, fontWeight: 700, margin: '28px 0 12px' }}>
+                <h2 style={{ fontSize: 17, fontWeight: 700, margin: '20px 0 8px' }}>
                   목표 회차를 골라주세요
                 </h2>
 
@@ -180,7 +180,7 @@ export function OnboardingScreen(): JSX.Element {
                     description="공식 일정이 올라오면 이 화면에서 고를 수 있어요."
                   />
                 )}
-                <fieldset style={{ border: 'none', padding: 0, margin: 0 }}>
+                <fieldset className="goal-options">
                   <legend className="sr-only">목표 회차</legend>
                   {selectable.map((exam) => (
                     <ChoiceOption
@@ -239,7 +239,7 @@ function ChoiceOption({
         alignItems: 'center',
         gap: 12,
         minHeight: MIN_TOUCH_SIZE + 16,
-        padding: '12px 16px',
+        padding: '8px 12px',
         boxSizing: 'border-box',
         marginBottom: 8,
         borderRadius: 12,
@@ -253,7 +253,7 @@ function ChoiceOption({
         name="exam"
         checked={checked}
         onChange={onSelect}
-        style={{ width: 20, height: 20, flexShrink: 0 }}
+        style={{ width: 20, height: 20, flexShrink: 0, margin: 0 }}
       />
       <span>
         <strong style={{ display: 'block', fontSize: 16 }}>{title}</strong>

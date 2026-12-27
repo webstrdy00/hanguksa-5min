@@ -225,7 +225,11 @@ it('일부 문항이 제외되면 유효 문항에 한해서만 모두 정답이
   vi.stubGlobal('fetch', () => Promise.resolve(Response.json(state)));
   renderScreen();
   await screen.findByText(/채점에 포함된 문항은 모두 맞혔어요/);
-  expect(screen.getByText('/ 4')).toBeTruthy();
+  const score = screen.getByText('/ 4').parentElement;
+  // 제외된 문항은 도표의 분모에도 포함하지 않는다.
+  const arc = score?.querySelector('svg[aria-hidden="true"] circle[pathLength]');
+  expect(arc?.getAttribute('pathLength')).toBe('4');
+  expect(arc?.getAttribute('stroke-dasharray')).toBe('4 4');
   expect(screen.queryByText(/오늘은 모두 맞혔어요/)).toBeNull();
 });
 
@@ -240,6 +244,7 @@ it('모든 문항이 제외되면 학습 완료를 유지하되 모두 정답이
   // 0/0 같은 점수 대신 채점 대상이 없다고 알린다.
   expect(screen.getByText('채점 대상 없음')).toBeTruthy();
   expect(screen.queryByText('/ 0')).toBeNull();
+  expect(document.querySelector('circle[pathLength]')).toBeNull();
   expect(screen.getByText(/학습 완료와 연속 학습일은 그대로예요/)).toBeTruthy();
   expect(screen.queryByText(/모두 맞혔어요/)).toBeNull();
 });

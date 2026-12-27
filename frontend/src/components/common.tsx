@@ -208,15 +208,7 @@ export function AsyncBoundary<T>({
  */
 export function ChoiceNote({ note }: { note: string }): JSX.Element {
   return (
-    <div
-      style={{
-        marginTop: 12,
-        padding: '12px 14px',
-        borderRadius: 10,
-        border: `1px solid ${colors.borderDanger}`,
-        background: colors.surfaceDanger,
-      }}
-    >
+    <div className="choice-note">
       <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: colors.danger }}>
         내가 고른 보기
       </p>
@@ -381,7 +373,7 @@ export function ActionButton({
       ? colors.danger
       : isSecondary
         ? colors.white
-        : colors.primary;
+        : colors.primaryAccessible;
   const color = isDisabled
     ? colors.disabledText
     : isSecondary
@@ -397,7 +389,7 @@ export function ActionButton({
       style={{
         width: '100%',
         minHeight: 52,
-        padding: '0 16px',
+        padding: '8px 16px',
         boxSizing: 'border-box',
         borderRadius: 12,
         border: isSecondary && !isDisabled ? `1px solid ${colors.borderStrong}` : 'none',
@@ -422,7 +414,8 @@ export function BottomCta({ children }: PropsWithChildren): JSX.Element {
         bottom: 0,
         boxSizing: 'border-box',
         padding: '12px 20px calc(env(safe-area-inset-bottom, 0px) + 12px)',
-        background: 'linear-gradient(to top, #fff 70%, rgba(255,255,255,0))',
+        background: colors.white,
+        boxShadow: '0 -10px 14px -8px rgba(255,255,255,0.95)',
       }}
     >
       {children}
