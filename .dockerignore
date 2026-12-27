@@ -1,31 +1,29 @@
-# 이미지에 들어가면 안 되는 것들.
-# 특히 인증서와 .env 는 절대 굽지 않는다. 런타임 주입만 쓴다 (공통 06 §6).
+# 저장소 루트에서 backend/Dockerfile을 빌드할 때 필요한 입력만 허용한다.
+# .env, 인증서, 비공개 자료와 로컬 산출물은 빌드 컨텍스트에 보내지 않는다.
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!backend/package.json
+!backend/tsconfig.json
+!backend/tsconfig.build.json
+!backend/src/**/*.ts
 
-**/node_modules
-**/dist
-**/.env
-**/.env.*
-!**/.env.example
+# Drizzle 실행에는 SQL과 적용 순서를 담은 저널이 필요하다.
+!backend/migrations/*.sql
+!backend/migrations/meta/_journal.json
+!backend/journal-migrations/*.sql
+!backend/journal-migrations/meta/_journal.json
 
-# 인증서 / 키
-**/certs/
-**/*.pem
-**/*.key
-**/*.crt
-**/*.p12
-**/*.pfx
-
-# 개발 산출물
-frontend/
-assets/
-docs/
-.git/
-.github/
+# 소스 하위에서도 테스트와 로컬 생성 파일은 제외한다.
 **/*.test.ts
-**/*.db.test.ts
-**/coverage/
-**/.vitest/
-
-# 문서
-*.md
-!README.md
+**/*.spec.ts
+**/__tests__/**
+backend/src/db/test-helpers.ts
+**/node_modules/**
+**/dist/**
+**/coverage/**
+**/.vitest/**
+**/.env*
+**/certs/**
+**/secrets/**

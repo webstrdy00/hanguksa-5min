@@ -6,23 +6,26 @@
 #    호스팅의 Secret 파일 마운트를 그대로 쓸 수 있게 경로 기반을 유지한다.
 #  - 이미지에 인증서와 secret 을 굽지 않는다. 런타임 주입만 허용한다.
 
-# ---------- build ----------
+# ---------- workspace ----------
 ARG NODE_IMAGE=node:24.23.0-alpine
-FROM ${NODE_IMAGE} AS build
+FROM ${NODE_IMAGE} AS workspace
 WORKDIR /app
 
 RUN corepack enable
 
-# 의존성 레이어를 먼저 고정해 소스 변경 시 재설치를 피한다.
+# 두 설치 단계의 입력은 워크스페이스 설정과 의존성 명세로 한정한다.
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 COPY backend/package.json backend/
+
+FROM workspace AS prod-deps
+RUN CI=true pnpm install --frozen-lockfile --prod --filter @hanguksa/backend...
+
+FROM workspace AS build
 RUN pnpm install --frozen-lockfile --filter @hanguksa/backend...
 
-COPY backend/ backend/
+COPY backend/tsconfig.json backend/tsconfig.build.json backend/
+COPY backend/src/ backend/src/
 RUN pnpm --filter @hanguksa/backend build
-
-# 운영 의존성만 남긴다.
-RUN CI=true pnpm install --frozen-lockfile --prod --filter @hanguksa/backend...
 
 # ---------- runtime ----------
 FROM ${NODE_IMAGE} AS runtime
@@ -31,13 +34,16 @@ WORKDIR /app
 # 마이그레이션은 TypeScript 소스를 직접 실행한다(Node 24 네이티브 TS).
 ENV NODE_ENV=production
 
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/backend/node_modules ./backend/node_modules
+# pnpm의 상대 링크가 가리키는 두 디렉터리의 위치를 유지한다.
+COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=prod-deps /app/backend/node_modules ./backend/node_modules
+COPY backend/package.json ./backend/
+
+# SQL 변경은 컴파일과 독립적이다. 자주 바뀌는 소스와 빌드 결과는 마지막에 복사한다.
+COPY backend/journal-migrations/ ./backend/journal-migrations/
+COPY backend/migrations/ ./backend/migrations/
+COPY backend/src/ ./backend/src/
 COPY --from=build /app/backend/dist ./backend/dist
-COPY --from=build /app/backend/src ./backend/src
-COPY --from=build /app/backend/migrations ./backend/migrations
-COPY --from=build /app/backend/journal-migrations ./backend/journal-migrations
-COPY --from=build /app/backend/package.json ./backend/package.json
 
 WORKDIR /app/backend
 
