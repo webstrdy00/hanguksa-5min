@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { trackClick, trackOperational, trackScreen } from '../analytics/events.ts';
 import { useCorrections, useExams, usePracticeStatus, useProgress } from '../api/hooks.ts';
 import { ERA_LABELS } from '../api/types.ts';
+import { StudyIllustration } from '../components/StudyIllustration.tsx';
 import { CivilServiceGuide } from '../components/CivilServiceGuide.tsx';
 import { ExamsLoadError } from '../components/ExamsLoadError.tsx';
 import { ExtraPracticeCta } from '../components/ExtraPracticeCta.tsx';
@@ -89,7 +90,7 @@ export function HomeScreen(): JSX.Element {
           return (
             <>
               <Section>
-                <div style={{ paddingTop: 28 }}>
+                <div className="study-goal">
                   {needsReselection ? (
                     <>
                       <StatusTag tone="warning">목표 회차를 다시 골라주세요</StatusTag>
@@ -183,19 +184,15 @@ export function HomeScreen(): JSX.Element {
                       </Link>
                     </>
                   ) : (
-                    <>
-                      <p style={{ color: colors.textSecondary, fontSize: 15, margin: '0 0 4px' }}>
-                        제{goal.exam.round}회 심화 · {goal.exam.examDate}
-                      </p>
-                      <h1 style={{ fontSize: 32, fontWeight: 700, margin: 0, lineHeight: 1.2 }}>
-                        D-{goal.exam.dday}
-                      </h1>
-                      {goal.targetGrade != null && (
-                        <p style={{ color: colors.textSecondary, fontSize: 15, margin: '6px 0 0' }}>
-                          목표 심화 {goal.targetGrade}급
+                    <div className="goal-overview">
+                      <h1>D-{goal.exam.dday}</h1>
+                      <div>
+                        <p>
+                          제{goal.exam.round}회 심화 · {goal.exam.examDate}
                         </p>
-                      )}
-                    </>
+                        {goal.targetGrade != null && <p>목표 심화 {goal.targetGrade}급</p>}
+                      </div>
+                    </div>
                   )}
                 </div>
               </Section>
@@ -203,17 +200,9 @@ export function HomeScreen(): JSX.Element {
               {!needsReselection && (
                 <>
                   <Section>
-                    <div
-                      style={{
-                        marginTop: 24,
-                        padding: 20,
-                        borderRadius: 16,
-                        background: colors.surfaceAccent,
-                      }}
-                    >
-                      <h2 style={{ fontSize: 18, fontWeight: 700, margin: '0 0 4px' }}>
-                        {carriedOver ? '어제의 5문제' : '오늘의 5문제'}
-                      </h2>
+                    <div className="daily-study">
+                      <StudyIllustration />
+                      <h2>{carriedOver ? '어제의 5문제' : '오늘의 5문제'}</h2>
                       {yesterdayClosed && (
                         <p
                           style={{
@@ -260,35 +249,14 @@ export function HomeScreen(): JSX.Element {
                   <AsyncBoundary query={progress} loadingLabel="학습 기록을 불러오고 있어요">
                     {(stats) => (
                       <Section>
-                        <dl
-                          style={{
-                            display: 'grid',
-                            gridTemplateColumns: '1fr 1fr',
-                            gap: 12,
-                            margin: '20px 0 0',
-                          }}
-                        >
-                          <div
-                            style={{
-                              padding: 16,
-                              borderRadius: 12,
-                              background: colors.surfaceSubtle,
-                            }}
-                          >
-                            <dt style={{ color: colors.textSecondary, fontSize: 13 }}>연속 학습</dt>
-                            <dd style={{ margin: '4px 0 0', fontSize: 20, fontWeight: 700 }}>
-                              {stats.streak.days}일
-                            </dd>
+                        <dl className="learning-summary">
+                          <div>
+                            <dt>연속 학습</dt>
+                            <dd>{stats.streak.days}일</dd>
                           </div>
-                          <div
-                            style={{
-                              padding: 16,
-                              borderRadius: 12,
-                              background: colors.surfaceSubtle,
-                            }}
-                          >
-                            <dt style={{ color: colors.textSecondary, fontSize: 13 }}>취약 시대</dt>
-                            <dd style={{ margin: '4px 0 0', fontSize: 15, fontWeight: 600 }}>
+                          <div>
+                            <dt>취약 시대</dt>
+                            <dd>
                               {stats.summary.weakEras.length === 0
                                 ? '아직 없어요'
                                 : stats.summary.weakEras
@@ -391,33 +359,35 @@ export function HomeScreen(): JSX.Element {
 function HomeNav(): JSX.Element {
   return (
     <Section>
-      <nav style={{ display: 'flex', gap: 12, marginTop: 24 }}>
-        <HomeLink to="/wrong-notes" label="오답노트" />
-        <HomeLink to="/progress" label="학습현황" />
-        <HomeLink to="/settings" label="설정" />
+      <nav className="home-nav" aria-label="학습 메뉴">
+        <HomeLink
+          to="/wrong-notes"
+          label="오답노트"
+          icon="M5 4h14v16H5z M3 8h4m-4 8h4m4-7h4m-4 4h3"
+        />
+        <HomeLink to="/progress" label="학습현황" icon="M4 20h16M6 16v-5m6 5V4m6 12V8" />
+        <HomeLink
+          to="/settings"
+          label="설정"
+          icon="M3 7h5m4 0h9M3 17h10m4 0h4M8 4h4v6H8zM13 14h4v6h-4z"
+        />
       </nav>
     </Section>
   );
 }
 
-function HomeLink({ to, label }: { to: string; label: string }): JSX.Element {
+function HomeLink({ to, label, icon }: { to: string; label: string; icon: string }): JSX.Element {
   return (
-    <Link
-      to={to}
-      style={{
-        flex: 1,
-        minHeight: 48,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderRadius: 12,
-        border: `1px solid ${colors.border}`,
-        color: colors.textSecondary,
-        fontSize: 15,
-        fontWeight: 600,
-        textDecoration: 'none',
-      }}
-    >
+    <Link to={to}>
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d={icon}
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
       {label}
     </Link>
   );

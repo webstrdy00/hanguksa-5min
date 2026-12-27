@@ -87,7 +87,7 @@ export function WrongNotesScreen(): JSX.Element {
   return (
     <Screen>
       <Section>
-        <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0, paddingTop: 20 }}>오답노트</h1>
+        <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0, paddingTop: 24 }}>오답노트</h1>
 
         {/* 세그먼트 필터: 시대 칩과 시각 위계를 구분하고 aria-pressed 버튼 그룹으로 제공한다. */}
         <div
@@ -265,14 +265,7 @@ function WrongNoteCard({ item }: { item: WrongNoteItem }): JSX.Element {
   const markReviewed = useMarkReviewed();
 
   return (
-    <li
-      style={{
-        padding: 16,
-        marginBottom: 10,
-        borderRadius: 14,
-        border: `1px solid ${colors.border}`,
-      }}
-    >
+    <li className="note-entry">
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
         <StatusTag tone="neutral">{ERA_LABELS[item.era] ?? item.era}</StatusTag>
         {item.reviewed ? (
@@ -283,7 +276,7 @@ function WrongNoteCard({ item }: { item: WrongNoteItem }): JSX.Element {
         {item.retired && <StatusTag tone="neutral">출제 중단</StatusTag>}
       </div>
 
-      <p style={{ margin: '0 0 12px', fontSize: 15, lineHeight: 1.5, wordBreak: 'keep-all' }}>
+      <p style={{ margin: '0 0 8px', fontSize: 17, fontWeight: 600, lineHeight: 1.5 }}>
         {item.prompt}
       </p>
 
@@ -291,19 +284,12 @@ function WrongNoteCard({ item }: { item: WrongNoteItem }): JSX.Element {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        style={{
-          minHeight: MIN_TOUCH_SIZE,
-          width: '100%',
-          borderRadius: 10,
-          border: `1px solid ${colors.border}`,
-          background: colors.white,
-          color: colors.textSecondary,
-          fontSize: 15,
-          fontWeight: 600,
-          cursor: 'pointer',
-        }}
+        className="note-toggle"
       >
         {open ? '해설 접기' : '해설 보기'}
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18">
+          <path d="m4 7 5 5 5-5" stroke="currentColor" strokeWidth="2" fill="none" />
+        </svg>
       </button>
 
       {open && (

@@ -58,6 +58,13 @@ it('복습 필요 시대에서 그 시대 미복습 오답노트로 바로 간�
     { name: '고려 복습 필요, 오답노트에서 보기' },
     { timeout: 5_000 },
   );
+  // 정답률이 없는 시대는 0%로 표시하거나 읽어 주지 않는다.
+  expect(screen.getAllByRole('meter')).toHaveLength(2);
+  expect(screen.getByRole('meter', { name: '고려 정답률' }).getAttribute('aria-valuenow')).toBe(
+    '33',
+  );
+  expect(screen.queryByRole('meter', { name: '고대 정답률' })).toBeNull();
+
   // 복습 필요가 아닌 시대는 링크로 만들지 않는다.
   expect(screen.getAllByRole('link')).toHaveLength(1);
   await userEvent.click(link);

@@ -38,18 +38,18 @@ export function SettingsScreen(): JSX.Element {
   return (
     <Screen>
       <Section>
-        <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0, paddingTop: 20 }}>설정</h1>
+        <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0, paddingTop: 24 }}>설정</h1>
       </Section>
 
       <Section>
-        <h2 style={{ fontSize: 15, fontWeight: 700, margin: '24px 0 8px' }}>학습 목표</h2>
+        <h2 style={{ fontSize: 17, fontWeight: 700, margin: '24px 0 12px' }}>학습 목표</h2>
         <AsyncBoundary query={exams} loadingLabel="목표를 불러오고 있어요">
           {(data) => (
             <div
               style={{
                 padding: 16,
                 borderRadius: 12,
-                border: `1px solid ${colors.border}`,
+                background: colors.surfaceAccent,
               }}
             >
               {data.goal.exam == null && data.goal.targetGrade != null ? (
@@ -109,7 +109,7 @@ export function SettingsScreen(): JSX.Element {
 
       {corrections.data != null && corrections.data.corrections.length > 0 && (
         <Section>
-          <h2 style={{ fontSize: 15, fontWeight: 700, margin: '24px 0 8px' }}>정정 안내</h2>
+          <h2 style={{ fontSize: 17, fontWeight: 700, margin: '24px 0 12px' }}>정정 안내</h2>
           <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
             {corrections.data.corrections.map((notice) => (
               <li
@@ -144,13 +144,13 @@ export function SettingsScreen(): JSX.Element {
       {/* 콘솔 승인 전(템플릿 코드 없음)에는 알림이 없으므로 영역을 두지 않는다 (§9 #23). */}
       {notificationsLaunched() && (
         <Section>
-          <h2 style={{ fontSize: 15, fontWeight: 700, margin: '24px 0 8px' }}>알림</h2>
+          <h2 style={{ fontSize: 17, fontWeight: 700, margin: '24px 0 12px' }}>알림</h2>
           <NotificationSetting />
         </Section>
       )}
 
       <Section>
-        <h2 style={{ fontSize: 15, fontWeight: 700, margin: '24px 0 8px' }}>데이터 삭제</h2>
+        <h2 style={{ fontSize: 17, fontWeight: 700, margin: '24px 0 12px' }}>데이터 삭제</h2>
         <p
           style={{
             margin: '0 0 12px',
@@ -167,7 +167,7 @@ export function SettingsScreen(): JSX.Element {
       </Section>
 
       <Section>
-        <h2 style={{ fontSize: 15, fontWeight: 700, margin: '24px 0 8px' }}>서비스 정보</h2>
+        <h2 style={{ fontSize: 17, fontWeight: 700, margin: '24px 0 12px' }}>서비스 정보</h2>
         <SettingsScreenNotice />
         <div style={{ marginTop: 12 }}>
           <ActionButton variant="secondary" onClick={() => void openPrivacyPolicy()}>
