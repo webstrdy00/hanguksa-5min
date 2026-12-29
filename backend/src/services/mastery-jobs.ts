@@ -6,6 +6,8 @@ import { masteryRecalcJobs } from '../db/schema/ops.ts';
 import { logger } from '../observability/logger.ts';
 import { recalculateMastery } from './progress.ts';
 
+const PROGRESS_INTERVAL_MS = 5_000;
+
 type MasteryJobTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
@@ -110,11 +112,9 @@ export async function runNextMasteryRecalcJob(now = new Date()): Promise<JobRunR
       const processed = await tx.transaction(async (processingTx) => {
         const userIds = await findAffectedUsers(processingTx, claimed.questionRevisionId);
 
-        await processingTx
-          .update(masteryRecalcJobs)
-          .set({ totalUsers: userIds.length, updatedAt: now })
-          .where(eq(masteryRecalcJobs.id, claimed.id));
-
+        // 진행률은 커밋 전까지 외부에서 보이지 않는다. 긴 작업 중에만 선점 트랜잭션의
+        // 유휴 시간을 제한하기 위해 중간 진행률을 쓴다.
+        let lastUpdate = performance.now();
         let processedUsers = 0;
         for (const userId of userIds) {
           // 바깥 트랜잭션은 작업 행만 잠근다. 사용자/학습 행까지 잠그면 별도 연결의
@@ -124,16 +124,28 @@ export async function runNextMasteryRecalcJob(now = new Date()): Promise<JobRunR
           await recalculateMastery(userId, now);
           processedUsers += 1;
 
-          await processingTx
-            .update(masteryRecalcJobs)
-            .set({ processedUsers, updatedAt: new Date() })
-            .where(eq(masteryRecalcJobs.id, claimed.id));
+          if (
+            processedUsers < userIds.length &&
+            performance.now() - lastUpdate >= PROGRESS_INTERVAL_MS
+          ) {
+            await processingTx
+              .update(masteryRecalcJobs)
+              .set({ totalUsers: userIds.length, processedUsers, updatedAt: new Date() })
+              .where(eq(masteryRecalcJobs.id, claimed.id));
+            lastUpdate = performance.now();
+          }
         }
 
         const completedAt = new Date();
         await processingTx
           .update(masteryRecalcJobs)
-          .set({ status: 'completed', completedAt, updatedAt: completedAt })
+          .set({
+            status: 'completed',
+            totalUsers: userIds.length,
+            processedUsers,
+            completedAt,
+            updatedAt: completedAt,
+          })
           .where(eq(masteryRecalcJobs.id, claimed.id));
 
         return processedUsers;

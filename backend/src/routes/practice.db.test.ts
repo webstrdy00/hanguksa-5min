@@ -338,6 +338,30 @@ describe('추가 연습 결과 반영 범위', () => {
     expect(reviews.every((item) => practiceIds.has(item.questionRevisionId))).toBe(true);
   });
 
+  it('유예 중 어제 연습과 오늘 일일 학습을 구분하고 01시에 어제 연습을 닫는다', async () => {
+    await finish(await startToday(), true);
+    const previous = await startedPractice();
+    vi.setSystemTime(new Date('2026-08-17T15:30:00Z'));
+    await bootstrap();
+    const today = await startToday();
+    expect(today.session.studyDate).toBe('2026-08-18');
+    expect((await getPractice()).json<PracticeStatus>()).toMatchObject({
+      studyDate: '2026-08-17',
+      current: { session: { id: previous.session.id } },
+      dailyCompleted: true,
+      daily: { started: true, carriedOver: false, completed: false, yesterdayClosed: false },
+    });
+    vi.setSystemTime(new Date('2026-08-17T16:00:00Z'));
+    await bootstrap();
+    expect((await getPractice()).json<PracticeStatus>()).toMatchObject({
+      studyDate: '2026-08-18',
+      current: null,
+      startedRounds: 0,
+      dailyCompleted: false,
+      daily: { started: true, carriedOver: false, completed: false, yesterdayClosed: false },
+    });
+  });
+
   it('날짜가 바뀌면 추가 연습 횟수가 새로 시작된다', async () => {
     await finish(await startToday(), true);
     await finish(await startedPractice(), true);

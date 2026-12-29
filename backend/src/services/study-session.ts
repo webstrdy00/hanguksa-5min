@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { questionRevisions, questions } from '../db/schema/content.ts';
 import { users } from '../db/schema/identity.ts';
@@ -106,9 +106,15 @@ async function loadSessionView(sessionId: string): Promise<SessionView> {
       prompt: questionRevisions.prompt,
       choices: questionRevisions.choices,
       correctIndex: questionRevisions.correctIndex,
-      explanation: questionRevisions.explanation,
+      // 미답 문항의 긴 해설은 DB에서 가져오지 않는다. 선택지 0도 답안이다.
+      explanation: sql<
+        string | null
+      >`case when ${answers.selectedIndex} is not null then ${questionRevisions.explanation} end`,
       memoryKeyword: questionRevisions.memoryKeyword,
-      wrongAnswerNotes: questionRevisions.wrongAnswerNotes,
+      wrongAnswerNotes:
+        sql<unknown>`case when ${answers.selectedIndex} is not null then ${questionRevisions.wrongAnswerNotes} end`.mapWith(
+          questionRevisions.wrongAnswerNotes,
+        ),
       status: questionRevisions.status,
       selectedIndex: answers.selectedIndex,
       isCorrect: answers.isCorrect,
@@ -154,7 +160,7 @@ async function loadSessionView(sessionId: string): Promise<SessionView> {
         answered,
       };
 
-      if (answered && row.selectedIndex != null && row.isCorrect != null) {
+      if (row.selectedIndex != null && row.isCorrect != null && row.explanation != null) {
         item.selectedIndex = row.selectedIndex;
         item.isCorrect = row.isCorrect;
         item.correctIndex = row.correctIndex;
@@ -313,7 +319,7 @@ async function createSession(params: {
 export async function startTodaySession(userId: string, now: Date): Promise<SessionView> {
   // 09 §1: 00:00~01:00 KST 에는 전날 시작한 세션을 아직 마칠 수 있다.
   // 그 세션이 남아 있으면 새 날 세션을 만들지 않고 이어서 풀게 한다. 마치면 오늘 세션이 열린다.
-  const carried = await findCarriedOverSessionId(userId, now, 'daily');
+  const carried = await findCarriedDailyId(userId, now);
   if (carried != null) return await loadSessionView(carried);
 
   const studyDate = toStudyDate(now);
@@ -374,10 +380,12 @@ export interface DailyProgress {
   yesterdayClosed: boolean;
 }
 
-async function loadDailyProgress(userId: string, now: Date): Promise<DailyProgress> {
-  const carried = await findCarriedOverSessionId(userId, now, 'daily');
-  const yesterdayClosed = carried == null && (await hasClosedYesterdaySession(userId, now));
-  const sessionId = carried ?? (await findSessionId(userId, toStudyDate(now), 0));
+async function loadDailyProgress(
+  daily: RoundRow | undefined,
+  carriedOver: boolean,
+  yesterdayClosed: boolean,
+): Promise<DailyProgress> {
+  const sessionId = daily?.id;
   if (sessionId == null) {
     return {
       started: false,
@@ -389,27 +397,26 @@ async function loadDailyProgress(userId: string, now: Date): Promise<DailyProgre
     };
   }
 
-  const [[session], progress] = await Promise.all([
-    db
-      .select({ completedAt: studySessions.completedAt })
-      .from(studySessions)
-      .where(eq(studySessions.id, sessionId))
-      .limit(1),
-    countProgress(sessionId),
-  ]);
+  const progress = await countProgress(sessionId);
   return {
     started: true,
-    carriedOver: carried != null,
-    completed: session?.completedAt != null,
+    carriedOver,
+    completed: daily?.completedAt != null,
     answeredCount: progress.answeredValid,
     validCount: progress.valid,
     yesterdayClosed,
   };
 }
 
-/** 유예창이 지나 더는 마칠 수 없게 된 전날 오늘 학습이 있는지. */
-async function hasClosedYesterdaySession(userId: string, now: Date): Promise<boolean> {
-  if (isWithinGraceWindow(now)) return false;
+interface RoundRow {
+  id: string;
+  practiceRound: number;
+  completedAt: Date | null;
+}
+
+/** 유예창(00:00~01:00 KST)에 아직 마칠 수 있는 전날 일일 학습. */
+async function findCarriedDailyId(userId: string, now: Date): Promise<string | null> {
+  if (!isWithinGraceWindow(now)) return null;
   const yesterday = addDays(toStudyDate(now), -1);
 
   const [row] = await db
@@ -424,70 +431,63 @@ async function hasClosedYesterdaySession(userId: string, now: Date): Promise<boo
       ),
     )
     .limit(1);
-  return row != null;
-}
-
-interface RoundRow {
-  id: string;
-  practiceRound: number;
-  completedAt: Date | null;
-}
-
-/**
- * 유예창(00:00~01:00 KST)에 아직 마칠 수 있는 전날 미완료 세션.
- *
- * daily 는 전날 오늘 학습, practice 는 전날의 진행 중 추가 연습 회차를 찾는다.
- * 유예창 밖이거나 이미 마쳤으면 null 이다. 판단 기준은 서버 시각뿐이다.
- */
-export async function findCarriedOverSessionId(
-  userId: string,
-  now: Date,
-  kind: 'daily' | 'practice',
-): Promise<string | null> {
-  if (!isWithinGraceWindow(now)) return null;
-  const yesterday = addDays(toStudyDate(now), -1);
-
-  const [row] = await db
-    .select({ id: studySessions.id })
-    .from(studySessions)
-    .where(
-      and(
-        eq(studySessions.userId, userId),
-        eq(studySessions.studyDate, yesterday),
-        kind === 'daily' ? eq(studySessions.practiceRound, 0) : gt(studySessions.practiceRound, 0),
-        isNull(studySessions.completedAt),
-      ),
-    )
-    .orderBy(desc(studySessions.practiceRound))
-    .limit(1);
   return row?.id ?? null;
 }
 
-/** 추가 연습 현황의 기준 날짜. 유예창에 전날 회차가 진행 중이면 그 날짜를 계속 쓴다. */
-async function practiceStudyDate(userId: string, now: Date): Promise<StudyDate> {
+// 하루 최대 3회차다. 유예 중에는 전날 연습 전체, 유예가 지나면 마감 안내에 필요한
+// 전날 미완료 일일 학습만 함께 읽는다. 일일 학습과 연습은 서로 다른 날일 수 있다.
+async function loadRounds(userId: string, now: Date) {
   const today = toStudyDate(now);
-  const carried = await findCarriedOverSessionId(userId, now, 'practice');
-  return carried == null ? today : addDays(today, -1);
-}
-
-async function loadTodayRounds(userId: string, studyDate: StudyDate): Promise<RoundRow[]> {
-  return await db
+  const yesterday = addDays(today, -1);
+  const inGrace = isWithinGraceWindow(now);
+  const all = await db
     .select({
       id: studySessions.id,
+      studyDate: studySessions.studyDate,
       practiceRound: studySessions.practiceRound,
       completedAt: studySessions.completedAt,
     })
     .from(studySessions)
-    .where(and(eq(studySessions.userId, userId), eq(studySessions.studyDate, studyDate)))
+    .where(
+      and(
+        eq(studySessions.userId, userId),
+        or(
+          eq(studySessions.studyDate, today),
+          and(
+            eq(studySessions.studyDate, yesterday),
+            inGrace
+              ? undefined
+              : and(eq(studySessions.practiceRound, 0), isNull(studySessions.completedAt)),
+          ),
+        ),
+      ),
+    )
     .orderBy(asc(studySessions.practiceRound));
+
+  const previous = all.filter((row) => row.studyDate === yesterday);
+  const current = all.filter((row) => row.studyDate === today);
+  const unfinishedDaily = previous.find(
+    (row) => row.practiceRound === 0 && row.completedAt == null,
+  );
+  const carryDaily = inGrace && unfinishedDaily != null;
+  const carryPractice =
+    inGrace && previous.some((row) => row.practiceRound > 0 && row.completedAt == null);
+  return {
+    studyDate: carryPractice ? yesterday : today,
+    rows: carryPractice ? previous : current,
+    daily: carryDaily ? unfinishedDaily : current.find((row) => row.practiceRound === 0),
+    carryDaily,
+    yesterdayClosed: !inGrace && unfinishedDaily != null,
+  };
 }
 
-async function toPracticeStatus(
-  userId: string,
-  now: Date,
-  studyDate: StudyDate,
-  rows: RoundRow[],
-): Promise<PracticeStatus> {
+async function toPracticeStatus({
+  studyDate,
+  rows,
+  daily,
+  carryDaily,
+  yesterdayClosed,
+}: Awaited<ReturnType<typeof loadRounds>>): Promise<PracticeStatus> {
   const practice = rows.filter((row) => row.practiceRound > 0);
   const latest = practice.at(-1);
 
@@ -498,14 +498,13 @@ async function toPracticeStatus(
     startedRounds: practice.length,
     completedRounds: practice.filter((row) => row.completedAt != null).length,
     current: latest == null ? null : await loadSessionView(latest.id),
-    daily: await loadDailyProgress(userId, now),
+    daily: await loadDailyProgress(daily, carryDaily, yesterdayClosed),
   };
 }
 
 /** 오늘의 추가 연습 현황. 조회만 하고 세션을 만들지 않는다. */
 export async function getPracticeStatus(userId: string, now: Date): Promise<PracticeStatus> {
-  const studyDate = await practiceStudyDate(userId, now);
-  return await toPracticeStatus(userId, now, studyDate, await loadTodayRounds(userId, studyDate));
+  return await toPracticeStatus(await loadRounds(userId, now));
 }
 
 /**
@@ -517,8 +516,8 @@ export async function getPracticeStatus(userId: string, now: Date): Promise<Prac
  */
 export async function startPracticeRound(userId: string, now: Date): Promise<PracticeStatus> {
   // 유예창의 전날 진행 중 회차는 아래 "진행 중이면 그대로 돌려준다" 분기로 이어진다.
-  const studyDate = await practiceStudyDate(userId, now);
-  const rows = await loadTodayRounds(userId, studyDate);
+  const rounds = await loadRounds(userId, now);
+  const { studyDate, rows } = rounds;
 
   const daily = rows.find((row) => row.practiceRound === 0);
   if (daily?.completedAt == null) {
@@ -530,7 +529,7 @@ export async function startPracticeRound(userId: string, now: Date): Promise<Pra
 
   const latest = rows.at(-1) ?? daily;
   if (latest.practiceRound > 0 && latest.completedAt == null) {
-    return await toPracticeStatus(userId, now, studyDate, rows);
+    return await toPracticeStatus(rounds);
   }
 
   if (latest.practiceRound >= MAX_PRACTICE_ROUNDS) {
@@ -572,7 +571,7 @@ export async function startPracticeRound(userId: string, now: Date): Promise<Pra
     selection,
   });
 
-  return await toPracticeStatus(userId, now, studyDate, await loadTodayRounds(userId, studyDate));
+  return await getPracticeStatus(userId, now);
 }
 
 export interface AnswerResult {
@@ -631,9 +630,20 @@ export async function submitAnswer(
       // 발행 경로는 canonical question 을 먼저 잠근다. 복습 상태 INSERT 의 FK 잠금도
       // revision 잠금보다 먼저 잡아 발행(canonical → revision)과의 역순 대기를 피한다.
       const [assigned] = await tx
-        .select({ canonicalQuestionId: studySessionItems.canonicalQuestionId })
+        .select({
+          canonicalQuestionId: studySessionItems.canonicalQuestionId,
+          intervalStep: userQuestionState.intervalStep,
+        })
         .from(studySessionItems)
         .innerJoin(questions, eq(questions.id, studySessionItems.canonicalQuestionId))
+        // 사용자 잠금으로 간격 갱신을 직렬화한다. KEY SHARE 대상은 questions만 유지한다.
+        .leftJoin(
+          userQuestionState,
+          and(
+            eq(userQuestionState.userId, userId),
+            eq(userQuestionState.canonicalQuestionId, studySessionItems.canonicalQuestionId),
+          ),
+        )
         .where(
           and(
             eq(studySessionItems.sessionId, sessionId),
@@ -693,6 +703,7 @@ export async function submitAnswer(
       await applyReviewState(tx, {
         userId,
         canonicalQuestionId: assigned.canonicalQuestionId,
+        intervalStep: assigned.intervalStep,
         isCorrect,
         studyDate,
         answeredAt: now,
@@ -735,23 +746,13 @@ async function applyReviewState(
   params: {
     userId: string;
     canonicalQuestionId: string;
+    intervalStep: number | null;
     isCorrect: boolean;
     studyDate: StudyDate;
     answeredAt: Date;
   },
 ): Promise<void> {
-  const [current] = await tx
-    .select({ intervalStep: userQuestionState.intervalStep })
-    .from(userQuestionState)
-    .where(
-      and(
-        eq(userQuestionState.userId, params.userId),
-        eq(userQuestionState.canonicalQuestionId, params.canonicalQuestionId),
-      ),
-    )
-    .limit(1);
-
-  const next = nextReviewState(current?.intervalStep ?? null, params.isCorrect, params.studyDate);
+  const next = nextReviewState(params.intervalStep, params.isCorrect, params.studyDate);
 
   await tx
     .insert(userQuestionState)

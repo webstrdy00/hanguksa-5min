@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray } from 'drizzle-orm';
+import { and, count, desc, eq, exists, ne, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { questionRevisions } from '../db/schema/content.ts';
 import {
@@ -56,44 +56,6 @@ function toChoices(value: unknown): string[] {
   return Array.isArray(value) ? value.map((choice) => String(choice)) : [];
 }
 
-/** 사용자가 각 문항을 마지막으로 푼 revision 과 선택지를 찾는다. */
-async function loadLastAnswered(
-  userId: string,
-  canonicalIds: string[],
-): Promise<Map<string, { revisionId: string; selectedIndex: number }>> {
-  if (canonicalIds.length === 0) return new Map();
-
-  const rows = await db
-    .selectDistinctOn([studySessionItems.canonicalQuestionId], {
-      canonicalQuestionId: studySessionItems.canonicalQuestionId,
-      revisionId: answers.questionRevisionId,
-      selectedIndex: answers.selectedIndex,
-    })
-    .from(answers)
-    .innerJoin(
-      studySessionItems,
-      and(
-        eq(studySessionItems.sessionId, answers.sessionId),
-        eq(studySessionItems.questionRevisionId, answers.questionRevisionId),
-      ),
-    )
-    .innerJoin(studySessions, eq(studySessions.id, answers.sessionId))
-    .where(
-      and(
-        eq(studySessions.userId, userId),
-        inArray(studySessionItems.canonicalQuestionId, canonicalIds),
-      ),
-    )
-    .orderBy(studySessionItems.canonicalQuestionId, desc(answers.answeredAt));
-
-  return new Map(
-    rows.map((row) => [
-      row.canonicalQuestionId,
-      { revisionId: row.revisionId, selectedIndex: row.selectedIndex },
-    ]),
-  );
-}
-
 export interface WrongNoteList {
   items: WrongNoteItem[];
   page: number;
@@ -105,73 +67,119 @@ export async function listWrongNotes(
   userId: string,
   query: WrongNoteQuery,
 ): Promise<WrongNoteList> {
-  // 마지막 결과가 오답인 문항만 오답노트에 올린다.
-  const baseWhere = and(
-    eq(userQuestionState.userId, userId),
-    eq(userQuestionState.lastResult, 'wrong'),
-  );
-
-  const stateRows = await db
-    .select({
-      canonicalQuestionId: userQuestionState.canonicalQuestionId,
+  // JS Date로 판정하던 밀리초 경계와 동점을 유지한다.
+  const reviewed = sql`${userQuestionState.lastReviewedAt} is not null and
+    date_trunc('milliseconds', ${userQuestionState.lastReviewedAt}) >= date_trunc('milliseconds', ${userQuestionState.lastSeenAt})`;
+  const latest = db
+    .selectDistinctOn([studySessionItems.canonicalQuestionId], {
+      canonicalQuestionId: studySessionItems.canonicalQuestionId,
+      questionRevisionId: answers.questionRevisionId,
+      selectedIndex: answers.selectedIndex,
       intervalStep: userQuestionState.intervalStep,
       reviewDueAt: userQuestionState.reviewDueAt,
       lastSeenAt: userQuestionState.lastSeenAt,
       lastReviewedAt: userQuestionState.lastReviewedAt,
       wrongCount: userQuestionState.wrongCount,
     })
-    .from(userQuestionState)
-    .where(baseWhere)
-    .orderBy(desc(userQuestionState.lastSeenAt));
+    .from(studySessions)
+    .innerJoin(studySessionItems, eq(studySessionItems.sessionId, studySessions.id))
+    .innerJoin(
+      answers,
+      and(
+        eq(answers.sessionId, studySessionItems.sessionId),
+        eq(answers.questionRevisionId, studySessionItems.questionRevisionId),
+      ),
+    )
+    .innerJoin(
+      userQuestionState,
+      and(
+        eq(userQuestionState.userId, studySessions.userId),
+        eq(userQuestionState.canonicalQuestionId, studySessionItems.canonicalQuestionId),
+      ),
+    )
+    .where(
+      and(
+        eq(userQuestionState.userId, userId),
+        eq(userQuestionState.lastResult, 'wrong'),
+        query.status === 'all'
+          ? undefined
+          : query.status === 'reviewed'
+            ? reviewed
+            : sql`not (${reviewed})`,
+      ),
+    )
+    .orderBy(studySessionItems.canonicalQuestionId, desc(answers.answeredAt), desc(answers.id))
+    .as('latest');
 
-  const lastAnswered = await loadLastAnswered(
-    userId,
-    stateRows.map((row) => row.canonicalQuestionId),
+  // 최신 답안을 먼저 고른다. 무효·시대 조건을 먼저 적용하면 예전 revision이 되살아난다.
+  const eligible = db.$with('eligible').as(
+    db
+      .select()
+      .from(latest)
+      .where(
+        exists(
+          db
+            .select({ id: questionRevisions.id })
+            .from(questionRevisions)
+            .where(
+              and(
+                eq(questionRevisions.id, latest.questionRevisionId),
+                ne(questionRevisions.status, 'voided'),
+                query.era == null ? undefined : eq(questionRevisions.era, query.era),
+              ),
+            ),
+        ),
+      ),
   );
+  const totals = db
+    .select({ total: count().as('total') })
+    .from(eligible)
+    .as('totals');
+  const page = db
+    .select()
+    .from(eligible)
+    .orderBy(desc(eligible.lastSeenAt), eligible.canonicalQuestionId)
+    .limit(query.limit)
+    .offset((query.page - 1) * query.limit)
+    .as('page');
 
-  const revisionIds = [...lastAnswered.values()].map((entry) => entry.revisionId);
+  // 같은 스냅샷에서 본문은 현재 페이지만 가져온다. 범위를 벗어나도 total 한 행은 남긴다.
+  const rows = await db
+    .with(eligible)
+    .select({
+      total: totals.total,
+      state: {
+        canonicalQuestionId: page.canonicalQuestionId,
+        selectedIndex: page.selectedIndex,
+        intervalStep: page.intervalStep,
+        reviewDueAt: page.reviewDueAt,
+        lastSeenAt: page.lastSeenAt,
+        lastReviewedAt: page.lastReviewedAt,
+        wrongCount: page.wrongCount,
+      },
+      revision: {
+        id: questionRevisions.id,
+        era: questionRevisions.era,
+        topic: questionRevisions.topic,
+        difficulty: questionRevisions.difficulty,
+        prompt: questionRevisions.prompt,
+        choices: questionRevisions.choices,
+        correctIndex: questionRevisions.correctIndex,
+        explanation: questionRevisions.explanation,
+        memoryKeyword: questionRevisions.memoryKeyword,
+        wrongAnswerNotes: questionRevisions.wrongAnswerNotes,
+        status: questionRevisions.status,
+      },
+    })
+    .from(totals)
+    .leftJoin(page, sql`true`)
+    .leftJoin(questionRevisions, eq(questionRevisions.id, page.questionRevisionId))
+    .orderBy(desc(page.lastSeenAt), page.canonicalQuestionId);
 
-  const revisions =
-    revisionIds.length === 0
-      ? []
-      : await db
-          .select({
-            id: questionRevisions.id,
-            era: questionRevisions.era,
-            topic: questionRevisions.topic,
-            difficulty: questionRevisions.difficulty,
-            prompt: questionRevisions.prompt,
-            choices: questionRevisions.choices,
-            correctIndex: questionRevisions.correctIndex,
-            explanation: questionRevisions.explanation,
-            memoryKeyword: questionRevisions.memoryKeyword,
-            wrongAnswerNotes: questionRevisions.wrongAnswerNotes,
-            status: questionRevisions.status,
-          })
-          .from(questionRevisions)
-          .where(inArray(questionRevisions.id, revisionIds));
-
-  const revisionById = new Map(revisions.map((revision) => [revision.id, revision]));
-
-  const all: WrongNoteItem[] = [];
-
-  for (const state of stateRows) {
-    const answered = lastAnswered.get(state.canonicalQuestionId);
-    if (answered == null) continue;
-
-    const revision = revisionById.get(answered.revisionId);
-    if (revision == null) continue;
-
-    // 07 §9: void 된 문항은 사용자에게 다시 학습시키지 않는다.
-    if (revision.status === 'voided') continue;
-
-    const reviewed = isReviewed(state.lastSeenAt, state.lastReviewedAt);
-
-    if (query.status === 'reviewed' && !reviewed) continue;
-    if (query.status === 'unreviewed' && reviewed) continue;
-    if (query.era != null && revision.era !== query.era) continue;
-
-    all.push({
+  const items: WrongNoteItem[] = [];
+  for (const { state, revision } of rows) {
+    if (state == null || revision == null) continue;
+    items.push({
       canonicalQuestionId: state.canonicalQuestionId,
       questionRevisionId: revision.id,
       era: revision.era,
@@ -182,10 +190,10 @@ export async function listWrongNotes(
       correctIndex: revision.correctIndex,
       explanation: revision.explanation,
       memoryKeyword: revision.memoryKeyword,
-      selectedIndex: answered.selectedIndex,
+      selectedIndex: state.selectedIndex,
       choiceNote: selectedChoiceNote(
         revision.wrongAnswerNotes,
-        answered.selectedIndex,
+        state.selectedIndex,
         revision.correctIndex,
       ),
       wrongCount: state.wrongCount,
@@ -193,19 +201,11 @@ export async function listWrongNotes(
       reviewDueAt: state.reviewDueAt?.toISOString() ?? null,
       lastSeenAt: state.lastSeenAt.toISOString(),
       lastReviewedAt: state.lastReviewedAt?.toISOString() ?? null,
-      reviewed,
+      reviewed: isReviewed(state.lastSeenAt, state.lastReviewedAt),
       retired: revision.status === 'retired',
     });
   }
-
-  const offset = (query.page - 1) * query.limit;
-
-  return {
-    items: all.slice(offset, offset + query.limit),
-    page: query.page,
-    limit: query.limit,
-    total: all.length,
-  };
+  return { items, page: query.page, limit: query.limit, total: rows[0]?.total ?? 0 };
 }
 
 export interface ReviewResult {
@@ -231,22 +231,7 @@ export async function recordReview(
   canonicalQuestionId: string,
   now: Date,
 ): Promise<ReviewResult> {
-  const [state] = await db
-    .select()
-    .from(userQuestionState)
-    .where(
-      and(
-        eq(userQuestionState.userId, userId),
-        eq(userQuestionState.canonicalQuestionId, canonicalQuestionId),
-      ),
-    )
-    .limit(1);
-
-  if (state == null) throw new AppError('NOT_FOUND');
-
-  // 오답 상태가 아닌 문항은 오답노트에 없다.
-  if (state.lastResult !== 'wrong') throw new AppError('NOT_FOUND');
-
+  // 같은 조건부 쓰기에서 확인해야 동시 정답 제출 뒤 복습으로 기록되지 않는다.
   const [updated] = await db
     .update(userQuestionState)
     .set({ lastReviewedAt: now })
@@ -254,6 +239,7 @@ export async function recordReview(
       and(
         eq(userQuestionState.userId, userId),
         eq(userQuestionState.canonicalQuestionId, canonicalQuestionId),
+        eq(userQuestionState.lastResult, 'wrong'),
       ),
     )
     .returning({
@@ -263,7 +249,7 @@ export async function recordReview(
       intervalStep: userQuestionState.intervalStep,
     });
 
-  if (updated == null) throw new AppError('INTERNAL_ERROR');
+  if (updated == null) throw new AppError('NOT_FOUND');
 
   return {
     canonicalQuestionId,

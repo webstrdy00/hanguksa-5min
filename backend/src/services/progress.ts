@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { questionRevisions } from '../db/schema/content.ts';
 import type { Era, Topic } from '../db/schema/enums.ts';
@@ -6,9 +6,8 @@ import { users } from '../db/schema/identity.ts';
 import { answers, mastery, studySessionItems, studySessions } from '../db/schema/learning.ts';
 import { withLiveJournalSubject } from '../deletion-journal/runtime.ts';
 import {
-  aggregateMastery,
+  compareMasteryAreas,
   buildProgressView,
-  type AnswerFact,
   type MasteryAggregate,
   type ProgressView,
 } from '../domain/mastery.ts';
@@ -17,11 +16,11 @@ import { AppError } from '../http/errors.ts';
 import {
   addDays,
   assertStudyDate,
+  isWithinGraceWindow,
   startOfKstDay,
   toStudyDate,
   type StudyDate,
 } from '../lib/kst.ts';
-import { findCarriedOverSessionId } from './study-session.ts';
 
 /**
  * 학습현황 (08 §2 GET /v1/progress, 02 UX 학습현황 화면).
@@ -77,7 +76,7 @@ export async function loadProgress(userId: string, now: Date): Promise<ProgressR
     .limit(1);
   const lastStreakDate =
     profile?.lastStreakDate == null ? null : assertStudyDate(profile.lastStreakDate);
-  const canFinishYesterday = (await findCarriedOverSessionId(userId, now, 'daily')) != null;
+  const { recentDays, canFinishYesterday } = await loadRecentDays(userId, now);
 
   return {
     ...view,
@@ -89,12 +88,15 @@ export async function loadProgress(userId: string, now: Date): Promise<ProgressR
       ),
       lastStreakDate,
     },
-    recentDays: await loadRecentDays(userId, now),
+    recentDays,
   };
 }
 
 /** 최근 7일 학습 이력. 학습하지 않은 날도 빈 칸으로 채워 달력처럼 쓸 수 있게 한다. */
-async function loadRecentDays(userId: string, now: Date): Promise<DailyRecord[]> {
+async function loadRecentDays(
+  userId: string,
+  now: Date,
+): Promise<{ recentDays: DailyRecord[]; canFinishYesterday: boolean }> {
   const today = toStudyDate(now);
   const from = addDays(today, -(RECENT_DAYS - 1));
 
@@ -169,7 +171,13 @@ async function loadRecentDays(userId: string, now: Date): Promise<DailyRecord[]>
     });
   }
 
-  return records;
+  // 빈 달력 칸도 completed=false다. 어제 실제로 시작한 일일 세션만 이월한다.
+  const yesterday = byDate.get(addDays(today, -1));
+  return {
+    recentDays: records,
+    canFinishYesterday:
+      isWithinGraceWindow(now) && yesterday != null && yesterday.completedAt == null,
+  };
 }
 
 /**
@@ -194,13 +202,14 @@ export async function recalculateMastery(userId: string, now: Date): Promise<Mas
         // 삭제 배치는 이미 deleted 로 바꾼 사용자만 파기한다. 늦은 job 이 데이터를 되살리지 않는다.
         if (user == null || user.identityStatus === 'deleted') return [];
 
-        const facts = await tx
+        // 사용자 잠금 뒤 같은 snapshot에서 집계한다. 무효 답안을 빼고 영역당 한 행만 받는다.
+        const aggregates = await tx
           .select({
-            era: questionRevisions.era,
-            topic: questionRevisions.topic,
-            isCorrect: answers.isCorrect,
-            revisionStatus: questionRevisions.status,
-            answeredAt: answers.answeredAt,
+            era: sql<Era>`${questionRevisions.era}`,
+            topic: sql<Topic>`${questionRevisions.topic}`,
+            seenCount: count(),
+            correctCount: sql<number>`count(*) filter (where ${answers.isCorrect})`.mapWith(Number),
+            lastSeenAt: sql`max(${answers.answeredAt})`.mapWith(answers.answeredAt),
           })
           .from(answers)
           .innerJoin(studySessions, eq(studySessions.id, answers.sessionId))
@@ -212,9 +221,9 @@ export async function recalculateMastery(userId: string, now: Date): Promise<Mas
             ),
           )
           .innerJoin(questionRevisions, eq(questionRevisions.id, answers.questionRevisionId))
-          .where(eq(studySessions.userId, userId));
-
-        const aggregates = aggregateMastery(facts as AnswerFact[]);
+          .where(and(eq(studySessions.userId, userId), ne(questionRevisions.status, 'voided')))
+          .groupBy(questionRevisions.era, questionRevisions.topic);
+        aggregates.sort(compareMasteryAreas);
         // 전량 교체가 가장 단순하고 멱등하다. 사용자당 행 수가 최대 48개(시대 8 × 주제 6)라 부담이 없다.
         await tx.delete(mastery).where(eq(mastery.userId, userId));
 

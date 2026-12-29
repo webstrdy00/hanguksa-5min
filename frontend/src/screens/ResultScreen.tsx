@@ -63,12 +63,16 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
   const view = showingPinned ? shown : fresh;
   const sessionId = view?.session.id;
   const requested = useRef<string | null>(null);
-  // 추가 연습 버튼이 없을 때는 "홈으로"가 주 행동이다. 버튼과 같은 쿼리를 공유한다.
-  const practice = usePracticeStatus(view?.session.completedAt != null);
-  const practiceAvailable = practiceAction(practice.data).type !== 'none';
-  // 이미 완료한 결과를 다시 열면 complete 응답이 없어 streak 가 빠진다. progress 로 보완한다.
   const completedInSession =
     view != null && complete.data?.session.id === view.session.id ? complete.data : undefined;
+  // 추가 연습 결과는 useStudySession이 같은 캐시를 이미 갱신한다.
+  // 날짜가 바뀌어 이전 결과가 고정되면 완료 응답으로도 버튼을 갱신한다.
+  const practice = usePracticeStatus(
+    !isPractice && (view?.session.completedAt != null || completedInSession != null),
+  );
+  const action = practiceAction(practice.data);
+  const practiceAvailable = action.type !== 'none';
+  // 이미 완료한 결과를 다시 열면 complete 응답이 없어 streak 가 빠진다. progress 로 보완한다.
   const progress = useProgress(
     !isPractice && view?.session.completedAt != null && completedInSession == null,
   );
@@ -402,7 +406,7 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
               <div style={{ flex: 1 }} />
               <BottomCta>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {isCompleted && <ExtraPracticeCta />}
+                  {isCompleted && <ExtraPracticeCta action={action} />}
                   <div style={{ display: 'flex', gap: 8 }}>
                     <ActionButton variant="secondary" onClick={() => void navigate('/wrong-notes')}>
                       오답노트

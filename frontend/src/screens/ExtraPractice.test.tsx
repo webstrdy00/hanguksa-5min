@@ -293,8 +293,17 @@ describe('추가 연습 화면', () => {
 
   it('완료하면 추가 연습 지표만 보내고 streak 를 표시하지 않는다', async () => {
     let current = makeSession(1, false);
-    routeFetch({
-      'GET /v1/study/practice': () => Response.json(status({ startedRounds: 1, current })),
+    const calls = routeFetch({
+      // 완료 직후 캐시만으로는 버튼이 열리지 않는다. 재조회한 현황의 스위치를 반영해야 한다.
+      'GET /v1/study/practice': () =>
+        Response.json(
+          status({
+            startedRounds: 1,
+            current,
+            enabled: current.session.completedAt != null,
+            completedRounds: current.session.completedAt != null ? 1 : 0,
+          }),
+        ),
       'POST /v1/sessions/MOCK-session-1/complete': () => {
         current = makeSession(1, true);
         return Response.json({
@@ -317,6 +326,10 @@ describe('추가 연습 화면', () => {
     expect(screen.getByText('3')).toBeTruthy();
     expect(screen.queryByText(/연속 학습/)).toBeNull();
     await screen.findByRole('button', { name: '5문제 더 풀기 (남은 1회)' });
+    // 진입 조회 한 번과 완료 후 갱신 한 번만 필요하다.
+    expect(
+      calls.filter((call) => call.method === 'GET' && call.path === '/v1/study/practice'),
+    ).toHaveLength(2);
     // 공유는 오늘 학습 결과에만 둔다 (AGENTS §9 #22).
     expect(screen.queryByRole('button', { name: '친구에게 공유하기' })).toBeNull();
     await waitFor(() =>
@@ -446,10 +459,11 @@ describe('홈', () => {
   });
 
   it('오늘 학습을 마치면 완료 표시와 추가 연습·결과 보기를 보여준다', async () => {
-    homeRoutes(status());
+    const calls = homeRoutes(status());
     renderAt('/');
 
     await screen.findByRole('button', { name: '5문제 더 풀기 (남은 2회)' });
+    expect(calls.filter((call) => call.path === '/v1/study/practice')).toHaveLength(1);
     expect(screen.getByText('오늘 학습 완료')).toBeTruthy();
     expect(screen.getByRole('button', { name: '오늘 결과 보기' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '오늘 5문제 풀기' })).toBeNull();
@@ -473,11 +487,13 @@ describe('홈', () => {
     );
     renderAt('/');
 
-    await screen.findByRole('button', { name: '오늘 5문제 풀기' });
+    // 기본 시작 버튼은 현황이 오기 전에도 보인다. 어제 회차가 표시된 시점에 두 행동을 함께 확인한다.
+    const resume = await screen.findByRole('button', { name: '추가 연습 이어서 풀기' });
+    expect(screen.getByRole('button', { name: '오늘 5문제 풀기' })).toBeTruthy();
     expect(screen.queryByText('오늘 학습 완료')).toBeNull();
     expect(screen.queryByRole('button', { name: '오늘 결과 보기' })).toBeNull();
     // 01:00 까지는 어제 회차도 마칠 수 있으니 이어 푸는 길을 남긴다 (09 §1).
-    await userEvent.setup().click(screen.getByRole('button', { name: '추가 연습 이어서 풀기' }));
+    await userEvent.setup().click(resume);
     await screen.findByText('MOCK 문항 1-0');
   });
 
@@ -542,9 +558,9 @@ describe('홈', () => {
     homeRoutes(dailyStatus({ started: false, validCount: 0, yesterdayClosed: true }));
     renderAt('/');
 
-    await screen.findByRole('button', { name: '오늘 5문제 풀기' });
+    await screen.findByText(YESTERDAY_CLOSED);
+    expect(screen.getByRole('button', { name: '오늘 5문제 풀기' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: '오늘의 5문제' })).toBeTruthy();
-    expect(screen.getByText(YESTERDAY_CLOSED)).toBeTruthy();
     expect(screen.queryByText(/새벽 1시 전에 마치면/)).toBeNull();
   });
 
@@ -677,7 +693,7 @@ describe('홈', () => {
   );
 
   it('목표 회차를 다시 골라야 하면 3급 목표여도 9급 공채 안내를 보여 주지 않는다', async () => {
-    routeFetch({
+    const calls = routeFetch({
       'GET /v1/exams': () =>
         Response.json({
           ...exams,
@@ -694,12 +710,13 @@ describe('홈', () => {
     renderAt('/');
 
     await screen.findByRole('button', { name: '목표 다시 고르기' });
+    expect(calls.map((call) => call.path)).toEqual(['/v1/exams']);
     expect(screen.queryByRole('heading', { name: '9급 공채를 준비하고 있다면' })).toBeNull();
   });
 
   it('일정 조회가 실패하면 일정 없음과 구분해 알리고 기록·설정 링크는 남긴다', async () => {
     let examsFail = true;
-    routeFetch({
+    const calls = routeFetch({
       'GET /v1/exams': () =>
         examsFail
           ? Response.json(
@@ -727,10 +744,19 @@ describe('홈', () => {
     expect(screen.queryByRole('button', { name: '오늘 5문제 풀기' })).toBeNull();
     expect(screen.queryByRole('button', { name: '목표 다시 고르기' })).toBeNull();
 
+    expect(calls.filter((call) => call.path !== '/v1/exams')).toHaveLength(0);
     examsFail = false;
     await userEvent.setup().click(screen.getByRole('button', { name: '다시 시도' }));
     await screen.findByRole('button', { name: '오늘 5문제 풀기' });
     expect(screen.queryByText('시험 일정을 불러오지 못했어요')).toBeNull();
+    await waitFor(() =>
+      expect(
+        calls
+          .filter((call) => call.path !== '/v1/exams')
+          .map((call) => call.path)
+          .sort(),
+      ).toEqual(['/v1/corrections', '/v1/progress', '/v1/study/practice']),
+    );
   });
 });
 

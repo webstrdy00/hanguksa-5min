@@ -65,11 +65,13 @@ export function aggregateMastery(facts: AnswerFact[]): MasteryAggregate[] {
     }
   }
 
-  return [...byArea.values()].sort((left, right) => {
-    const eraDiff = ERAS.indexOf(left.era) - ERAS.indexOf(right.era);
-    if (eraDiff !== 0) return eraDiff;
-    return TOPICS.indexOf(left.topic) - TOPICS.indexOf(right.topic);
-  });
+  return [...byArea.values()].sort(compareMasteryAreas);
+}
+
+export function compareMasteryAreas(left: MasteryAggregate, right: MasteryAggregate): number {
+  const eraDiff = ERAS.indexOf(left.era) - ERAS.indexOf(right.era);
+  if (eraDiff !== 0) return eraDiff;
+  return TOPICS.indexOf(left.topic) - TOPICS.indexOf(right.topic);
 }
 
 /**
