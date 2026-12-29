@@ -576,16 +576,18 @@ try {
         const timestamp = new Date('2026-01-01T00:00:00.000Z');
         append = writer.append(subject, timestamp).then((entry) => { appended = true; return entry; });
         append.catch(() => {});
-        let waiting = false;
-        for (let attempt = 0; attempt < 100; attempt++) {
-          const [locks] = await observer\`select exists (
-            select 1 from pg_locks l join pg_stat_activity a on a.pid = l.pid
-            where l.locktype = 'advisory' and not l.granted and a.datname = current_database()
-          ) as waiting\`;
-          if (locks.waiting) { waiting = true; break; }
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        assert.equal(waiting, true, 'Append must actually wait on a database advisory lock');
+        const waitForAdvisoryLock = async (client = observer) => {
+          for (let attempt = 0; attempt < 100; attempt++) {
+            const [locks] = await client\`select exists (
+              select 1 from pg_locks l join pg_stat_activity a on a.pid = l.pid
+              where l.locktype = 'advisory' and not l.granted and a.datname = current_database()
+            ) as waiting\`;
+            if (locks.waiting) return;
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+          assert.fail('Expected a waiting advisory lock');
+        };
+        await waitForAdvisoryLock();
         assert.equal(appended, false);
         // 사용자 A의 main 작업이 사용자 B의 탈퇴 접수를 막으면 안 된다.
         const unrelatedId = randomUUID();
@@ -609,10 +611,84 @@ try {
         let callbackRan = false;
         await assert.rejects(() => reader.withActiveSubject(subject, async () => { callbackRan = true; }), /DELETION_JOURNAL_SUBJECT_DELETED/);
         assert.equal(callbackRan, false);
+        // 묶음에서는 탈퇴한 사용자만 빼고, 남은 사용자의 탈퇴 접수는 묶음이 끝날 때까지 기다린다.
+        const live = randomUUID();
+        let batchAppended = false; let batchAppend;
+        const batch = await reader.withActiveSubjects([subject.toUpperCase(), live, live], async (activeIds) => {
+          batchAppend = writer.append(live, new Date()).then(() => { batchAppended = true; });
+          batchAppend.catch(() => {});
+          await waitForAdvisoryLock();
+          assert.equal(batchAppended, false);
+          return activeIds;
+        });
+        assert.deepEqual(batch, [live]);
+        await batchAppend;
+        assert.deepEqual(await reader.withActiveSubjects([live, subject], async (activeIds) => activeIds), []);
+        // 반대 순서도 확인한다. 메타데이터 갱신을 잠시 막아 append가 먼저 사용자 잠금을 잡게 한다.
+        const departing = randomUUID();
+        const survivor = randomUUID();
+        let deletion, queued;
+        await observer.begin(async (tx) => {
+          await tx\`select id from journal_metadata where id = 1 for update\`;
+          deletion = writer.append(departing, new Date());
+          deletion.catch(() => {});
+          for (let attempt = 0; attempt < 100; attempt++) {
+            const [waiting] = await tx\`select exists (
+              select 1 from pg_stat_activity where datname = current_database()
+                and pg_backend_pid() = any(pg_blocking_pids(pid))
+            ) as blocked\`;
+            if (waiting.blocked) break;
+            if (attempt === 99) assert.fail('Deletion did not wait on metadata');
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+          queued = reader.withActiveSubjects([departing, survivor], async (ids) => ids);
+          queued.catch(() => {});
+          await waitForAdvisoryLock(tx);
+        });
+        await deletion;
+        assert.deepEqual(await queued, [survivor]);
         await reader.inspect();
       } finally {
         release(); await Promise.allSettled([protectedWork, append]);
       }
+    `,
+    );
+  });
+  check('masteryBatchRespectsJournalBeforeMainDeletion', () => {
+    service(
+      'source',
+      `
+      const { db } = await import('./src/db/client.ts');
+      const { insertAdmin, insertUser, createQuestionPool, insertSession, fillSessionItems } =
+        await import('./src/db/test-helpers.ts');
+      const { enqueueMasteryRecalc, runNextMasteryRecalcJob } = await import('./src/services/mastery-jobs.ts');
+      const { submitAnswer } = await import('./src/services/study-session.ts');
+      const now = new Date('2026-10-05T03:00:00Z');
+      const reviewer = await insertAdmin(main, 'batch-reviewer@example.test');
+      const questions = await createQuestionPool(main, reviewer);
+      const create = async () => {
+        const id = await insertUser(main, 'MOCK-batch-' + randomUUID());
+        const session = await main.begin(async (tx) => {
+          const sid = await insertSession(tx, id, '2026-10-05');
+          await fillSessionItems(tx, sid, questions);
+          return sid;
+        });
+        await submitAnswer(id, session, questions[0].revisionId, 0, now);
+        return { id, session };
+      };
+      const former = await create();
+      const active = await create();
+      // 탈퇴 의사는 원장에 확정됐지만 메인 DB는 아직 active인 구간을 재현한다.
+      await makeStore().append(former.id, now);
+      await main\`delete from mastery where user_id in (\${former.id}, \${active.id})\`;
+      await assert.rejects(
+        submitAnswer(former.id, former.session, questions[1].revisionId, 0, now),
+        (error) => error.code === 'USER_DELETED',
+      );
+      const jobId = await enqueueMasteryRecalc(db, { questionRevisionId: questions[0].revisionId, reason: 'manual' });
+      assert.deepEqual(await runNextMasteryRecalcJob(now), { jobId, status: 'completed', processedUsers: 2 });
+      const rows = await main\`select user_id, seen_count from mastery where user_id in (\${former.id}, \${active.id})\`;
+      assert.deepEqual([...rows], [{ user_id: active.id, seen_count: 1 }]);
     `,
     );
   });

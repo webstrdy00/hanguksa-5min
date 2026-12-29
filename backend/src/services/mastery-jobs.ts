@@ -4,7 +4,10 @@ import type { RecalcReason } from '../db/schema/enums.ts';
 import { answers, studySessions } from '../db/schema/learning.ts';
 import { masteryRecalcJobs } from '../db/schema/ops.ts';
 import { logger } from '../observability/logger.ts';
-import { recalculateMastery } from './progress.ts';
+import { recalculateMasteryBatch } from './progress.ts';
+
+/** 한 요청의 잠금 대기가 전파되는 범위와 원장 왕복 수를 함께 제한한다. */
+const RECALC_BATCH_SIZE = 10;
 
 const PROGRESS_INTERVAL_MS = 5_000;
 
@@ -116,13 +119,14 @@ export async function runNextMasteryRecalcJob(now = new Date()): Promise<JobRunR
         // 유휴 시간을 제한하기 위해 중간 진행률을 쓴다.
         let lastUpdate = performance.now();
         let processedUsers = 0;
-        for (const userId of userIds) {
+        while (processedUsers < userIds.length) {
+          const batch = userIds.slice(processedUsers, processedUsers + RECALC_BATCH_SIZE);
           // 바깥 트랜잭션은 작업 행만 잠근다. 사용자/학습 행까지 잠그면 별도 연결의
           // 재계산/삭제와 순환 대기하므로 기존 원장 → 사용자 잠금 순서를 유지한다.
-          // 사용자별 재계산은 따로 커밋된다. 작업 커밋 전 죽으면 이미 처리한 사용자도
+          // 묶음별 재계산은 따로 커밋된다. 작업 커밋 전 죽으면 이미 처리한 사용자도
           // 다시 계산하지만 답안 이력으로 전량 교체하므로 멱등하다.
-          await recalculateMastery(userId, now);
-          processedUsers += 1;
+          await recalculateMasteryBatch(batch, now);
+          processedUsers += batch.length;
 
           if (
             processedUsers < userIds.length &&

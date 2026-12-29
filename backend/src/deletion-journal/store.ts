@@ -21,6 +21,11 @@ export interface DeletionJournalStore {
   has(userId: string): Promise<boolean>;
   /** Serializes protected work with deletion; callback errors retain their original identity. */
   withActiveSubject<T>(userId: string, operation: () => Promise<T>): Promise<T>;
+  /** Same guarantee for a whole batch in one transaction; the callback gets only undeleted IDs. */
+  withActiveSubjects<T>(
+    userIds: readonly string[],
+    operation: (activeIds: string[]) => Promise<T>,
+  ): Promise<T>;
   /** Ascending exclusive cursor; limit must be an integer in 1..1000. */
   list(afterOrdinal: number, limit: number): Promise<DeletionJournalEntry[]>;
   close(): Promise<void>;
@@ -66,7 +71,8 @@ export function createDeletionJournalStore(
     sql = postgres(url.toString(), {
       connect_timeout: 10,
       idle_timeout: 20,
-      max: 2,
+      // 재계산과 해당 사용자의 제출이 두 연결을 점유해도 다른 사용자의 인증을 처리할 여유를 둔다.
+      max: 4,
       debug: false,
       connection: {
         statement_timeout: 10_000,
@@ -89,13 +95,13 @@ export function createDeletionJournalStore(
 
   async function metadata(
     transaction: postgres.TransactionSql,
-    lock: 'share' | 'update' | 'none' = 'share',
+    lock: 'share' | 'update' = 'share',
   ): Promise<DeletionJournalMetadata> {
     const rows = await transaction<DeletionJournalMetadata[]>`
       select journal_id as "journalId", dataset_id as "datasetId",
              initialized, entry_count as "entryCount"
       from journal_metadata where id = 1
-      ${lock === 'update' ? transaction`for update` : lock === 'share' ? transaction`for share` : transaction``}
+      ${lock === 'update' ? transaction`for update` : transaction`for share`}
     `;
     return readyMetadata(rows);
   }
@@ -117,7 +123,7 @@ export function createDeletionJournalStore(
     return row;
   }
 
-  return {
+  const store: DeletionJournalStore = {
     inspect: () =>
       sanitized(() =>
         sql.begin(async (transaction) => {
@@ -170,25 +176,54 @@ export function createDeletionJournalStore(
         });
       }),
 
-    async withActiveSubject<T>(userId: string, operation: () => Promise<T>): Promise<T> {
-      if (!validUuid(userId)) throw unavailable();
-      const subjectDeleted = new Error('DELETION_JOURNAL_SUBJECT_DELETED');
+    withActiveSubject: (userId, operation) =>
+      store.withActiveSubjects([userId], async (activeIds) => {
+        if (activeIds.length === 0) throw new Error('DELETION_JOURNAL_SUBJECT_DELETED');
+        return await operation();
+      }),
+
+    async withActiveSubjects<T>(
+      userIds: readonly string[],
+      operation: (activeIds: string[]) => Promise<T>,
+    ): Promise<T> {
+      if (!userIds.every(validUuid)) throw unavailable();
+      if (userIds.length === 0) return await operation([]);
+      // 모든 묶음이 같은 순서로 잠가야 서로 기다리다 멈추지 않는다.
+      const subjects = [...new Set(userIds.map((userId) => userId.toLowerCase()))].sort();
       let operationFailed = false;
       let operationError: unknown;
       try {
-        const completed = await sql.begin(async (transaction) => {
-          await lockSubject(transaction, userId);
-          // Binding/ready는 DB trigger로 불변이다. 다른 사용자의 삭제를 main 작업으로 막지 않는다.
-          await metadata(transaction, 'none');
-          const [result] = await transaction<{ present: boolean }[]>`
-            select exists (
-              select 1 from journal_entries where subject_user_id = ${userId}::uuid
-            ) as present
-          `;
-          if (!result || typeof result.present !== 'boolean') throw unavailable();
-          if (result.present) throw subjectDeleted;
+        const completed = await sql.begin('isolation level read committed', async (transaction) => {
+          // 원장까지 왕복 한 번에 잠금·메타데이터·탈퇴 여부를 차례로 실행한다. READ COMMITTED 는 문장마다
+          // 새 snapshot 을 잡으므로 마지막 조회는 잠금을 기다리는 동안 커밋된 탈퇴를 본다.
+          // Binding/ready는 DB trigger로 불변이라 잠그지 않는다. 다른 사용자의 삭제를 막지 않기 위해서다.
+          // 바인드 값을 쓸 수 없는 프로토콜이라 위에서 검증한 UUID 만 리터럴로 넣는다.
+          const literals = subjects.map((subject) => `'${subject}'`).join(',');
+          const results = (await transaction.unsafe(`
+            select pg_advisory_xact_lock(hashtextextended(subject, 0))
+            from (
+              select subject from unnest(array[${literals}]::text[]) as requested(subject)
+              order by subject collate "C" offset 0
+            ) as ordered;
+            select journal_id as "journalId", dataset_id as "datasetId",
+                   initialized, entry_count as "entryCount"
+            from journal_metadata where id = 1;
+            select subject_user_id as "userId" from journal_entries
+            where subject_user_id = any(array[${literals}]::uuid[]);
+          `)) as unknown as [unknown[], DeletionJournalMetadata[], { userId: string }[]];
+          if (
+            !Array.isArray(results) ||
+            results.length !== 3 ||
+            results[0].length !== subjects.length
+          )
+            throw unavailable();
+          readyMetadata(results[1]);
+          const deletedIds = new Set(results[2].map((row) => row.userId));
+          for (const id of deletedIds) {
+            if (!subjects.includes(id)) throw unavailable();
+          }
           try {
-            return { value: await operation() };
+            return { value: await operation(subjects.filter((id) => !deletedIds.has(id))) };
           } catch (error) {
             operationFailed = true;
             operationError = error;
@@ -197,7 +232,7 @@ export function createDeletionJournalStore(
         });
         return completed.value;
       } catch (error) {
-        if (error === subjectDeleted || (operationFailed && error === operationError)) throw error;
+        if (operationFailed && error === operationError) throw error;
         // Includes failed BEGIN, COMMIT, lock acquisition, metadata reads, and tombstone reads.
         throw unavailable();
       }
@@ -255,4 +290,5 @@ export function createDeletionJournalStore(
 
     close: () => sanitized(() => sql.end({ timeout: 5 })),
   };
+  return store;
 }
