@@ -13,6 +13,15 @@ import {
 } from './services/deletion.ts';
 import { getMasteryQueuePending, runPendingMasteryRecalcJobs } from './services/mastery-jobs.ts';
 
+// 작업이 생기지 않는 전이만 제외한다. 본문이 불명확하거나 오류가 나면 큐를 확인한다.
+function knownNonVoidStatus(body: unknown): boolean {
+  if (body == null || typeof body !== 'object' || !('status' in body)) return false;
+  return (
+    typeof body.status === 'string' &&
+    ['draft', 'review', 'approved', 'published', 'retired'].includes(body.status)
+  );
+}
+
 /**
  * 서버 진입점.
  * 종료 신호를 받으면 처리 중인 요청을 마무리하고 DB 커넥션을 정리한다.
@@ -48,7 +57,8 @@ async function main(): Promise<void> {
     if (
       request.method === 'PATCH' &&
       request.routeOptions.url === '/admin/v1/revisions/:id/status' &&
-      request.authenticatedAdmin != null
+      request.authenticatedAdmin != null &&
+      (reply.statusCode >= 500 || !knownNonVoidStatus(request.body))
     ) {
       masteryWorker?.wake();
     }
@@ -108,6 +118,9 @@ async function main(): Promise<void> {
     stopWorkers.push(deletionWorker);
     masteryWorker = startPeriodicWorker(
       async () => {
+        // 유휴 대조 때는 선점 트랜잭션을 열지 않는다. 잠긴 작업과 배치 한도 초과분은
+        // 처리 후 다시 확인해 빠른 재시도를 유지한다.
+        if (!(await getMasteryQueuePending())) return false;
         await runPendingMasteryRecalcJobs();
         return await getMasteryQueuePending();
       },

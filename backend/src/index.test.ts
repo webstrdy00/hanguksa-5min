@@ -14,6 +14,7 @@ type ResponseHook = (
     method: string;
     routeOptions: { url?: string };
     authenticatedUser?: { id: string; identityStatus: string };
+    body?: unknown;
     authenticatedAdmin?: { id: string; role: string; email: string };
   },
   reply: { statusCode: number },
@@ -158,6 +159,7 @@ function respond(
   url: string,
   statusCode: number,
   authenticated = true,
+  body?: unknown,
 ): Promise<void> {
   const hook = mocks.app.addHook.mock.calls.find(([name]) => name === 'onResponse')?.[1] as
     ResponseHook | undefined;
@@ -167,6 +169,7 @@ function respond(
       {
         method,
         routeOptions: { url },
+        body,
         ...(authenticated
           ? {
               authenticatedUser: { id: 'MOCK user', identityStatus: 'active' },
@@ -224,11 +227,8 @@ it('원장 전체 재이행 뒤 listen 전 두 워커와 응답 훅을 준비하
     'dev',
     expect.any(Function),
   );
-  expect(mocks.runPendingMasteryRecalcJobs).toHaveBeenCalledExactlyOnceWith();
+  expect(mocks.runPendingMasteryRecalcJobs).not.toHaveBeenCalled();
   expect(mocks.getMasteryQueuePending).toHaveBeenCalledExactlyOnceWith();
-  expect(mocks.getMasteryQueuePending.mock.invocationCallOrder[0]).toBeGreaterThan(
-    mocks.runPendingMasteryRecalcJobs.mock.invocationCallOrder[0]!,
-  );
   expect(mocks.logger.info).toHaveBeenCalledWith({ enabled: true }, 'deletion_alerts_configured');
 });
 
@@ -294,12 +294,18 @@ it('삭제 큐가 비어 있어도 미전송 알림이 남으면 빠른 재시�
   expect(await mocks.startPeriodicWorker.mock.calls[0]![0]()).toBe(false);
 });
 
-it('숙련도 처리 후 대기 조회 결과를 그대로 워커에 전달한다', async () => {
+it('숙련도 작업이 있으면 처리한 뒤 잠긴 작업과 남은 작업까지 다시 확인한다', async () => {
   await startServer();
-  mocks.getMasteryQueuePending.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   const run = mocks.startPeriodicWorker.mock.calls[1]![0];
+  mocks.getMasteryQueuePending.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
   expect(await run()).toBe(true);
+  mocks.getMasteryQueuePending.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   expect(await run()).toBe(false);
+  expect(mocks.runPendingMasteryRecalcJobs).toHaveBeenCalledTimes(2);
+  expect(mocks.getMasteryQueuePending).toHaveBeenCalledTimes(4);
+  expect(mocks.getMasteryQueuePending.mock.invocationCallOrder[1]).toBeGreaterThan(
+    mocks.runPendingMasteryRecalcJobs.mock.invocationCallOrder[0]!,
+  );
 });
 
 it.each([200, 202, 500, 503, 599])(
@@ -325,6 +331,19 @@ it.each([400, 401, 403, 404, 409, 422, 429])(
     expect(mocks.stopMastery.wake).not.toHaveBeenCalled();
   },
 );
+
+it('발행 과정은 건너뛰되 무효화·불명확한 상태·서버 오류는 숙련도 작업을 확인한다', async () => {
+  await startServer();
+  const path = '/admin/v1/revisions/:id/status';
+  for (const status of ['review', 'approved', 'published']) {
+    await respond('PATCH', path, 200, true, { status });
+  }
+  expect(mocks.stopMastery.wake).not.toHaveBeenCalled();
+  await respond('PATCH', path, 200, true, { status: 'voided' });
+  await respond('PATCH', path, 200, true, { status: 'unknown' });
+  await respond('PATCH', path, 503, true, { status: 'published' });
+  expect(mocks.stopMastery.wake).toHaveBeenCalledTimes(3);
+});
 
 it('인증 컨텍스트가 없거나 메서드·라우트가 다른 응답은 깨우지 않는다', async () => {
   await startServer();
@@ -447,19 +466,21 @@ it('실제 워커는 유휴 15분 동안 DB 작업 없이 기다리고 교차 �
   await vi.advanceTimersByTimeAsync(0);
   expect(mocks.runPendingDeletionJobs).toHaveBeenCalledTimes(1);
   expect(mocks.getDeletionQueueHealth).toHaveBeenCalledTimes(2);
-  expect(mocks.runPendingMasteryRecalcJobs).toHaveBeenCalledTimes(1);
+  expect(mocks.runPendingMasteryRecalcJobs).not.toHaveBeenCalled();
   expect(mocks.getMasteryQueuePending).toHaveBeenCalledTimes(1);
   await respond('GET', '/health', 200, false);
   await respond('POST', '/v1/study/today', 200);
   await vi.advanceTimersByTimeAsync(15 * 60_000 - 1);
   expect(mocks.runPendingDeletionJobs).toHaveBeenCalledTimes(1);
   expect(mocks.getDeletionQueueHealth).toHaveBeenCalledTimes(2);
-  expect(mocks.runPendingMasteryRecalcJobs).toHaveBeenCalledTimes(1);
+  expect(mocks.runPendingMasteryRecalcJobs).not.toHaveBeenCalled();
   expect(mocks.getMasteryQueuePending).toHaveBeenCalledTimes(1);
+  mocks.getMasteryQueuePending.mockResolvedValueOnce(true);
   await vi.advanceTimersByTimeAsync(1);
   expect(mocks.runPendingDeletionJobs).toHaveBeenCalledTimes(2);
   expect(mocks.getDeletionQueueHealth).toHaveBeenCalledTimes(4);
-  expect(mocks.runPendingMasteryRecalcJobs).toHaveBeenCalledTimes(2);
+  expect(mocks.runPendingMasteryRecalcJobs).toHaveBeenCalledTimes(1);
+  expect(mocks.getMasteryQueuePending).toHaveBeenCalledTimes(3);
   signalServer('SIGTERM');
   await vi.advanceTimersByTimeAsync(0);
   expect(processExitSpy).toHaveBeenCalledExactlyOnceWith(0);
@@ -476,7 +497,7 @@ it.each([500, 503])(
     await respond('DELETE', '/v1/account', status);
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.runPendingDeletionJobs).toHaveBeenCalledTimes(2);
-    expect(mocks.runPendingMasteryRecalcJobs).toHaveBeenCalledTimes(1);
+    expect(mocks.runPendingMasteryRecalcJobs).not.toHaveBeenCalled();
     signalServer('SIGTERM');
     await vi.advanceTimersByTimeAsync(0);
   },

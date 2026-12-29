@@ -46,10 +46,14 @@ export const queryKeys = {
   flags: ['feature-flags'] as const,
 };
 
-export function useExams(enabled: boolean): UseQueryResult<ExamsResponse, unknown> {
+export function useExams(
+  enabled: boolean,
+  { retryOnMount = true } = {},
+): UseQueryResult<ExamsResponse, unknown> {
   return useQuery({
     queryKey: queryKeys.exams,
     queryFn: () => request<ExamsResponse>('/v1/exams'),
+    retryOnMount,
     retry: shouldRetry,
     enabled,
   });
@@ -243,8 +247,8 @@ export function useCompleteSession(
         session: { ...previous.session, ...data.session },
       }));
       void client.invalidateQueries({ queryKey: sessionKey(kind) });
-      // 오늘 학습을 마치면 추가 연습이 열린다.
-      void client.invalidateQueries({ queryKey: queryKeys.practice });
+      // 추가 연습이면 위의 sessionKey가 이미 같은 현황 쿼리다.
+      if (kind === 'daily') void client.invalidateQueries({ queryKey: queryKeys.practice });
       void client.invalidateQueries({ queryKey: queryKeys.progress });
       void client.invalidateQueries({ queryKey: queryKeys.allWrongNotes });
     },

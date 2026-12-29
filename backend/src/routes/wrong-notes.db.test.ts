@@ -261,6 +261,81 @@ describe('GET /v1/wrong-notes', () => {
     expect(response.statusCode).toBe(401);
   });
 
+  it('동점 오답을 중복 없이 나누고 필터와 빈 페이지에도 전체 개수를 보존한다', async () => {
+    const session = await startToday();
+    for (const item of session.items) {
+      expect((await answer(session.session.id, item.questionRevisionId, 1)).statusCode).toBe(200);
+    }
+    await sql`update user_question_state set last_seen_at = '2026-08-17T00:00:00.0001Z'`;
+    const page = async (number: number, status = 'all') => {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/v1/wrong-notes?limit=2&page=${number}&status=${status}`,
+        headers: auth(),
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json<{
+        total: number;
+        items: { canonicalQuestionId: string; reviewed: boolean }[];
+      }>();
+    };
+    const ids: string[] = [];
+    for (const number of [1, 2, 3]) {
+      const result = await page(number);
+      expect(result.total).toBe(5);
+      ids.push(...result.items.map((item) => item.canonicalQuestionId));
+    }
+    expect(ids).toEqual([...new Set(ids)].sort());
+    expect(ids).toHaveLength(5);
+    expect(await page(4)).toMatchObject({ total: 5, items: [] });
+    await sql`update user_question_state set last_reviewed_at = '2026-08-17T00:00:00Z'
+      where canonical_question_id = ${ids[4]!}`;
+    expect(await page(1, 'reviewed')).toMatchObject({
+      total: 1,
+      items: [{ canonicalQuestionId: ids[4], reviewed: true }],
+    });
+    expect(await page(3, 'unreviewed')).toMatchObject({ total: 4, items: [] });
+  });
+
+  it('최신 오답이 무효화되면 이전 revision의 해설이 다시 나타나지 않는다', async () => {
+    const session = await playSession(true);
+    const old = session.items[0]!.questionRevisionId;
+    const [item] = await sql<{ canonical_question_id: string }[]>`
+      select i.canonical_question_id from study_session_items i where i.question_revision_id = ${old}
+    `;
+    await sql`update question_revisions set status = 'retired' where id = ${old}`;
+    const replacement = await insertRevision(sql, {
+      questionId: item!.canonical_question_id,
+      reviewerId,
+      revision: 2,
+      era: 'modern',
+    });
+    await sql.begin(async (tx) => {
+      const [next] = await tx<{ id: string }[]>`
+        insert into study_sessions (user_id, study_date)
+        select user_id, study_date + 1 from study_sessions where id = ${session.session.id} returning id
+      `;
+      await tx`insert into study_session_items
+        (session_id, question_revision_id, canonical_question_id, slot_index, slot_source)
+        select ${next!.id}, case when question_revision_id = ${old} then ${replacement}::uuid else question_revision_id end,
+          canonical_question_id, slot_index, slot_source from study_session_items where session_id = ${session.session.id}`;
+      await tx`insert into answers (session_id, question_revision_id, selected_index, is_correct, answered_at)
+        values (${next!.id}, ${replacement}, 2, false, now() + interval '1 day')`;
+    });
+    const list = async (query: string) =>
+      (await app.inject({ method: 'GET', url: '/v1/wrong-notes' + query, headers: auth() })).json<{
+        total: number;
+        items: { questionRevisionId: string; selectedIndex: number }[];
+      }>();
+    expect(await list('?era=goryeo')).toMatchObject({ total: 0, items: [] });
+    expect(await list('')).toMatchObject({
+      total: 1,
+      items: [{ questionRevisionId: replacement, selectedIndex: 2 }],
+    });
+    await sql`update question_revisions set status = 'voided', status_reason = 'MOCK' where id = ${replacement}`;
+    expect(await list('')).toMatchObject({ total: 0, items: [] });
+  });
+
   it('틀린 문항만 목록에 올라온다', async () => {
     const session = await playSession(true);
 

@@ -128,6 +128,21 @@ async function prepareSnapshot(validAnswers: number): Promise<string> {
   return jobId;
 }
 
+async function seedBatchUser(fingerprint: string, correct: boolean): Promise<string> {
+  const id = await insertUser(sql, fingerprint);
+  const session = await sql.begin(async (tx) => {
+    const created = await insertSession(tx, id, '2026-10-05');
+    await fillSessionItems(tx, created, pool);
+    return created;
+  });
+  await sql`
+    insert into answers (session_id, question_revision_id, selected_index, is_correct, answered_at)
+    values (${session}, ${pool[0]!.revisionId}, 0, true, ${NOW}),
+           (${session}, ${pool[1]!.revisionId}, ${correct ? 0 : 1}, ${correct}, ${NOW})
+  `;
+  return id;
+}
+
 async function installBarrier(table: 'mastery' | 'answers' | 'mastery_recalc_jobs'): Promise<void> {
   await sql.unsafe(`
     create function issue11_pause_write() returns trigger language plpgsql as $$
@@ -287,6 +302,120 @@ describe('mastery queue: durable claims and crash recovery', () => {
     expect(await getMasteryQueuePending()).toBe(false);
     expect(await retryFailedMasteryRecalcJobs()).toBe(0);
     await assertCompleted(jobId!, 0);
+  });
+
+  it('recalculates every affected user across batches and skips deleted users', async () => {
+    // 여러 묶음에 걸쳐 경계에서 빠지거나 사용자끼리 섞이는 답안이 없는지 본다.
+    const others: { id: string; correct: boolean; deleted: boolean }[] = [];
+    for (let index = 0; index < 52; index += 1) {
+      const correct = index % 2 === 0;
+      const id = await seedBatchUser(`batch-user-${index}`, correct);
+      others.push({ id, correct, deleted: index === 7 });
+    }
+    const deletedId = others.find((user) => user.deleted)!.id;
+    await sql`update users set identity_status = 'deleted', deleted_at = now() where id = ${deletedId}`;
+    const jobId = await prepareSnapshot(1);
+
+    expect(await runNextMasteryRecalcJob(NOW)).toEqual({
+      jobId,
+      processedUsers: 53,
+      status: 'completed',
+    });
+    await assertCompleted(jobId, 53);
+    await assertConsistent(1);
+    const rows = await sql<{ user_id: string; seen_count: number; correct_count: number }[]>`
+      select user_id, seen_count, correct_count from mastery
+      where user_id <> ${userId} order by user_id
+    `;
+    // 무효 처리된 문항은 빠지고 나머지 한 문항만 각자의 정오답대로 남는다.
+    expect([...rows]).toEqual(
+      others
+        .filter((user) => !user.deleted)
+        .map((user) => ({
+          user_id: user.id,
+          seen_count: 1,
+          correct_count: user.correct ? 1 : 0,
+        }))
+        .sort((left, right) => (left.user_id < right.user_id ? -1 : 1)),
+    );
+  });
+
+  it('retries a later failed batch against fresh history, including already committed users', async () => {
+    const jobId = await prepareSnapshot(1);
+    const ids = [userId];
+    for (let index = 0; index < 10; index++) {
+      ids.push(await seedBatchUser(`retry-batch-${index}`, false));
+    }
+    // Fail the last sorted user only. Earlier batches commit before the job records its failure.
+    ids.sort();
+    await sql.unsafe(`
+      create function issue11_fail_write() returns trigger language plpgsql as $$
+      begin
+        if NEW.user_id = (select max(id::text)::uuid from users) then
+          raise exception 'last user unavailable';
+        end if;
+        return NEW;
+      end $$
+    `);
+    await sql`create trigger issue11_fail_write before insert on mastery
+      for each row execute function issue11_fail_write()`;
+    expect(await runNextMasteryRecalcJob(NOW)).toEqual({
+      jobId,
+      status: 'failed',
+      processedUsers: 0,
+    });
+    expect(await runNextMasteryRecalcJob(NOW)).toBeNull();
+    const first = ids[0]!;
+    const [before] = await sql<
+      { seen_count: number }[]
+    >`select seen_count from mastery where user_id = ${first}`;
+    expect(before?.seen_count).toBe(1);
+    await sql`drop trigger issue11_fail_write on mastery`;
+    const [session] = await sql<
+      { id: string }[]
+    >`select id from study_sessions where user_id = ${first}`;
+    await submitAnswer(first, session!.id, pool[2]!.revisionId, 0, NOW);
+    expect(await retryFailedMasteryRecalcJobs()).toBe(1);
+    expect(await runNextMasteryRecalcJob(NOW)).toEqual({
+      jobId,
+      status: 'completed',
+      processedUsers: ids.length,
+    });
+    const rows = await sql`select user_id, seen_count, correct_count from mastery order by user_id`;
+    expect([...rows]).toEqual(
+      ids.map((id) => ({
+        user_id: id,
+        seen_count: id === first ? 2 : 1,
+        correct_count: id === first ? 1 : 0,
+      })),
+    );
+    await assertCompleted(jobId, ids.length);
+  });
+
+  it('keeps the single-user result shape and sort order for uppercase UUIDs', async () => {
+    await submitAnswer(userId, sessionId, pool[3]!.revisionId, 0, NOW);
+    await submitAnswer(userId, sessionId, pool[1]!.revisionId, 1, NOW);
+    const saved = await sql<{ question_revision_id: string; answered_at: Date }[]>`
+      select question_revision_id, answered_at from answers where session_id = ${sessionId}
+    `;
+    const timestamps = new Map(saved.map((row) => [row.question_revision_id, row.answered_at]));
+    const rows = await recalculateMastery(userId.toUpperCase(), NOW);
+    expect(rows).toEqual([
+      {
+        era: 'goryeo',
+        topic: 'politics',
+        seenCount: 1,
+        correctCount: 0,
+        lastSeenAt: timestamps.get(pool[1]!.revisionId),
+      },
+      {
+        era: 'modern',
+        topic: 'culture',
+        seenCount: 1,
+        correctCount: 1,
+        lastSeenAt: timestamps.get(pool[3]!.revisionId),
+      },
+    ]);
   });
 
   it('orders pending and legacy running candidates by created_at then id', async () => {

@@ -277,6 +277,13 @@ describe('연속 학습 표시 (AGENTS.md §9 #4)', () => {
     expect(await shownDays()).toBe(0);
   });
 
+  it('어제 시작만 한 세션도 유예 중이면 연속 일수를 유지한다', async () => {
+    await at('2026-08-17T14:59:00Z');
+    await startToday();
+    await at('2026-08-17T15:30:00Z');
+    expect(await shownDays()).toBe(2);
+  });
+
   it('유예창에 어제 학습을 이어 풀 수 있으면 일수를 유지하고, 01:00 이 지나면 0일이다', async () => {
     await at('2026-08-17T14:59:00Z'); // 8/17 23:59 KST
     const session = await startToday();

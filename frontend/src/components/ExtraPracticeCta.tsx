@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { trackClick } from '../analytics/events.ts';
-import { usePracticeStatus, useStartPractice } from '../api/hooks.ts';
+import { useStartPractice } from '../api/hooks.ts';
 import { ActionButton, ErrorState } from './common.tsx';
-import { practiceAction } from './practice-action.ts';
+import type { PracticeAction } from './practice-action.ts';
 
 /**
  * "5문제 더 풀기" 버튼.
@@ -12,14 +12,14 @@ import { practiceAction } from './practice-action.ts';
  * 실패하면 토스트 대신 화면에 남는 오류와 재시도 경로를 준다 (공통 05 §3).
  */
 export function ExtraPracticeCta({
+  action,
   variant = 'primary',
 }: {
+  action: PracticeAction;
   variant?: 'primary' | 'secondary';
 }): JSX.Element | null {
   const navigate = useNavigate();
-  const status = usePracticeStatus(true);
   const start = useStartPractice();
-  const action = practiceAction(status.data);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;

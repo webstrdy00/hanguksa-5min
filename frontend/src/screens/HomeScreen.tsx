@@ -32,11 +32,13 @@ import { colors } from '../theme.ts';
  */
 export function HomeScreen(): JSX.Element {
   const navigate = useNavigate();
-  const exams = useExams(true);
-  const progress = useProgress(true);
-  const corrections = useCorrections(true);
+  // EntryRoute에서 이미 일정 조회와 재시도를 마쳤다. 오류 시에는 수동 재시도를 제공한다.
+  const exams = useExams(true, { retryOnMount: false });
+  const showStudy = exams.data?.goal.needsReselection === false;
+  const progress = useProgress(showStudy);
+  const corrections = useCorrections(showStudy);
   // 조회만 한다. 오늘 학습 진행·완료 여부와 추가 연습 버튼 상태를 여기서 얻는다.
-  const practice = usePracticeStatus(true);
+  const practice = usePracticeStatus(showStudy);
   const daily = practice.data?.daily;
   const carriedOver = daily?.carriedOver === true;
   // 유예창에 전날 추가 연습이 남아 있으면 practice.dailyCompleted 는 전날 기준이다.
@@ -50,8 +52,8 @@ export function HomeScreen(): JSX.Element {
   const inProgress = daily?.started === true && !daily.completed && answeredCount > 0;
   const allAnswered = inProgress && answeredCount >= validCount;
   const remaining = validCount - answeredCount;
-  const practiceType = practiceAction(practice.data).type;
-  const practiceAvailable = practiceType !== 'none';
+  const action = practiceAction(practice.data);
+  const practiceAvailable = action.type !== 'none';
 
   useEffect(() => {
     trackScreen('home');
@@ -316,7 +318,7 @@ export function HomeScreen(): JSX.Element {
                   </ActionButton>
                 ) : dailyCompleted ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <ExtraPracticeCta />
+                    <ExtraPracticeCta action={action} />
                     <ActionButton
                       variant={practiceAvailable ? 'secondary' : 'primary'}
                       onClick={() => void navigate('/result')}
@@ -344,7 +346,9 @@ export function HomeScreen(): JSX.Element {
                           : '오늘 5문제 풀기'}
                     </ActionButton>
                     {/* 전날 시작한 추가 연습은 01:00 까지 마칠 수 있다. 새 회차는 여기서 열지 않는다. */}
-                    {practiceType === 'resume' && <ExtraPracticeCta variant="secondary" />}
+                    {action.type === 'resume' && (
+                      <ExtraPracticeCta action={action} variant="secondary" />
+                    )}
                   </div>
                 )}
               </BottomCta>

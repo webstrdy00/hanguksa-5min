@@ -80,6 +80,10 @@ describe('GET /v1/exams', () => {
     await seedExam(80, kstDatePlus(62));
     await seedExam(81, kstDatePlus(104));
     await seedExam(79, kstDatePlus(-7));
+    await seedExam(82, kstDatePlus(140), 'changed');
+    await seedExam(83, kstDatePlus(150), 'cancelled');
+    await seedExam(84, kstDatePlus(160), 'completed');
+    await seedExam(78, kstDatePlus(0));
 
     const token = await userToken('anon-exams-list');
     const response = await app.inject({
@@ -96,8 +100,10 @@ describe('GET /v1/exams', () => {
       goal: { needsReselection: boolean };
     }>();
 
-    expect(body.exams.map((exam) => exam.round)).toEqual([80, 81]);
-    expect(body.exams[0]?.dday).toBe(62);
+    expect(body.exams.map((exam) => exam.round)).toEqual([78, 80, 81, 82]);
+    expect(body.exams[0]?.dday).toBe(0);
+    expect(body.exams[1]?.dday).toBe(62);
+    expect(body.exams[3]?.selectable).toBe(false);
     expect(body.today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     // 목표를 아직 고르지 않았으면 선택이 필요하다.
     expect(body.goal.needsReselection).toBe(true);

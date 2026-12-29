@@ -9,6 +9,7 @@ import { registerErrorHandler } from './http/error-handler.ts';
 import { registerSecurity } from './http/security.ts';
 import { createProxyTrust, parseProxyCidrs, type ProxyTrustConfig } from './http/trust-proxy.ts';
 import type { AppInstance } from './http/types.ts';
+import { HealthLogController } from './observability/health-logs.ts';
 import { logger } from './observability/logger.ts';
 import { registerAdminExamRoutes } from './routes/admin-exams.ts';
 import { registerAdminQuestionRoutes } from './routes/admin-questions.ts';
@@ -50,6 +51,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<AppInstan
   };
   const app = Fastify({
     loggerInstance: logger,
+    logController: new HealthLogController(),
     genReqId: () => randomUUID(),
     trustProxy: createProxyTrust(proxyTrust),
     bodyLimit: 1024 * 256,

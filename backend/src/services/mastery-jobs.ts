@@ -4,7 +4,12 @@ import type { RecalcReason } from '../db/schema/enums.ts';
 import { answers, studySessions } from '../db/schema/learning.ts';
 import { masteryRecalcJobs } from '../db/schema/ops.ts';
 import { logger } from '../observability/logger.ts';
-import { recalculateMastery } from './progress.ts';
+import { recalculateMasteryBatch } from './progress.ts';
+
+/** 한 요청의 잠금 대기가 전파되는 범위와 원장 왕복 수를 함께 제한한다. */
+const RECALC_BATCH_SIZE = 10;
+
+const PROGRESS_INTERVAL_MS = 5_000;
 
 type MasteryJobTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -110,30 +115,41 @@ export async function runNextMasteryRecalcJob(now = new Date()): Promise<JobRunR
       const processed = await tx.transaction(async (processingTx) => {
         const userIds = await findAffectedUsers(processingTx, claimed.questionRevisionId);
 
-        await processingTx
-          .update(masteryRecalcJobs)
-          .set({ totalUsers: userIds.length, updatedAt: now })
-          .where(eq(masteryRecalcJobs.id, claimed.id));
-
+        // 진행률은 커밋 전까지 외부에서 보이지 않는다. 긴 작업 중에만 선점 트랜잭션의
+        // 유휴 시간을 제한하기 위해 중간 진행률을 쓴다.
+        let lastUpdate = performance.now();
         let processedUsers = 0;
-        for (const userId of userIds) {
+        while (processedUsers < userIds.length) {
+          const batch = userIds.slice(processedUsers, processedUsers + RECALC_BATCH_SIZE);
           // 바깥 트랜잭션은 작업 행만 잠근다. 사용자/학습 행까지 잠그면 별도 연결의
           // 재계산/삭제와 순환 대기하므로 기존 원장 → 사용자 잠금 순서를 유지한다.
-          // 사용자별 재계산은 따로 커밋된다. 작업 커밋 전 죽으면 이미 처리한 사용자도
+          // 묶음별 재계산은 따로 커밋된다. 작업 커밋 전 죽으면 이미 처리한 사용자도
           // 다시 계산하지만 답안 이력으로 전량 교체하므로 멱등하다.
-          await recalculateMastery(userId, now);
-          processedUsers += 1;
+          await recalculateMasteryBatch(batch, now);
+          processedUsers += batch.length;
 
-          await processingTx
-            .update(masteryRecalcJobs)
-            .set({ processedUsers, updatedAt: new Date() })
-            .where(eq(masteryRecalcJobs.id, claimed.id));
+          if (
+            processedUsers < userIds.length &&
+            performance.now() - lastUpdate >= PROGRESS_INTERVAL_MS
+          ) {
+            await processingTx
+              .update(masteryRecalcJobs)
+              .set({ totalUsers: userIds.length, processedUsers, updatedAt: new Date() })
+              .where(eq(masteryRecalcJobs.id, claimed.id));
+            lastUpdate = performance.now();
+          }
         }
 
         const completedAt = new Date();
         await processingTx
           .update(masteryRecalcJobs)
-          .set({ status: 'completed', completedAt, updatedAt: completedAt })
+          .set({
+            status: 'completed',
+            totalUsers: userIds.length,
+            processedUsers,
+            completedAt,
+            updatedAt: completedAt,
+          })
           .where(eq(masteryRecalcJobs.id, claimed.id));
 
         return processedUsers;

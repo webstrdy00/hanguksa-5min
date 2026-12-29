@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, gte, inArray, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/client.ts';
 import { examSchedules } from '../db/schema/exams.ts';
@@ -56,6 +56,12 @@ export function registerExamRoutes(app: AppInstance): void {
     const user = requireUser(request);
     const now = new Date();
 
+    const [profile] = await db
+      .select({ targetGrade: users.targetGrade, targetExamId: users.targetExamId })
+      .from(users)
+      .where(eq(users.id, user.id))
+      .limit(1);
+
     const rows = await db
       .select({
         id: examSchedules.id,
@@ -66,15 +72,21 @@ export function registerExamRoutes(app: AppInstance): void {
       })
       .from(examSchedules)
       // V1 은 심화만 다룬다 (07 §1).
-      .where(eq(examSchedules.type, 'advanced'));
+      .where(
+        and(
+          eq(examSchedules.type, 'advanced'),
+          or(
+            // 지나거나 취소된 목표도 재선택 안내에 필요하다.
+            profile?.targetExamId == null ? undefined : eq(examSchedules.id, profile.targetExamId),
+            and(
+              gte(examSchedules.examDate, todayInKst(now)),
+              inArray(examSchedules.status, ['scheduled', 'changed']),
+            ),
+          ),
+        ),
+      );
 
     const upcoming = listUpcomingExams(rows.map(toView), now);
-
-    const [profile] = await db
-      .select({ targetGrade: users.targetGrade, targetExamId: users.targetExamId })
-      .from(users)
-      .where(eq(users.id, user.id))
-      .limit(1);
 
     const targetRow =
       profile?.targetExamId == null
@@ -148,13 +160,11 @@ export function registerExamRoutes(app: AppInstance): void {
     }
 
     // 과거 학습 기록은 건드리지 않는다. 목표 값만 바꾼다 (08 §2).
-    await db.update(users).set(update).where(eq(users.id, user.id));
-
     const [profile] = await db
-      .select({ targetGrade: users.targetGrade, targetExamId: users.targetExamId })
-      .from(users)
+      .update(users)
+      .set(update)
       .where(eq(users.id, user.id))
-      .limit(1);
+      .returning({ targetGrade: users.targetGrade, targetExamId: users.targetExamId });
 
     const targetRows =
       profile?.targetExamId == null

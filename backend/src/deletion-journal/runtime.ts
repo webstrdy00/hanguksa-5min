@@ -60,6 +60,17 @@ export async function closeDeletionJournal(): Promise<void> {
   await journal?.close();
 }
 
+/** 원장이 아니라 본 작업의 오류는 그대로 둔다. 재시도할 수 있는지는 공통 오류 처리기가 판단한다. */
+function toAppError(error: unknown): unknown {
+  if (error instanceof Error && error.message === 'DELETION_JOURNAL_SUBJECT_DELETED') {
+    return new AppError('USER_DELETED');
+  }
+  if (error instanceof Error && error.message === 'DELETION_JOURNAL_UNAVAILABLE') {
+    return new AppError('DEPENDENCY_UNAVAILABLE');
+  }
+  return error;
+}
+
 export async function withLiveJournalSubject<T>(
   userId: string,
   operation: () => Promise<T>,
@@ -68,13 +79,19 @@ export async function withLiveJournalSubject<T>(
   try {
     return await journal.withActiveSubject(userId, operation);
   } catch (error) {
-    if (error instanceof Error && error.message === 'DELETION_JOURNAL_SUBJECT_DELETED') {
-      throw new AppError('USER_DELETED');
-    }
-    if (error instanceof Error && error.message === 'DELETION_JOURNAL_UNAVAILABLE') {
-      throw new AppError('DEPENDENCY_UNAVAILABLE');
-    }
-    // 원장이 아니라 본 작업의 오류다. 재시도할 수 있는지는 공통 오류 처리기가 판단한다.
-    throw error;
+    throw toAppError(error);
+  }
+}
+
+/** 여러 사용자를 한 번에 보호한다. 탈퇴가 접수된 사용자는 빼고 operation 에 넘긴다. */
+export async function withLiveJournalSubjects<T>(
+  userIds: string[],
+  operation: (activeIds: string[]) => Promise<T>,
+): Promise<T> {
+  if (journal == null) return await operation(userIds);
+  try {
+    return await journal.withActiveSubjects(userIds, operation);
+  } catch (error) {
+    throw toAppError(error);
   }
 }

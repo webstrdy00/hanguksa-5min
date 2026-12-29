@@ -1,27 +1,25 @@
-import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { questionRevisions } from '../db/schema/content.ts';
 import type { Era, Topic } from '../db/schema/enums.ts';
 import { users } from '../db/schema/identity.ts';
 import { answers, mastery, studySessionItems, studySessions } from '../db/schema/learning.ts';
-import { withLiveJournalSubject } from '../deletion-journal/runtime.ts';
+import { withLiveJournalSubjects } from '../deletion-journal/runtime.ts';
 import {
-  aggregateMastery,
+  compareMasteryAreas,
   buildProgressView,
-  type AnswerFact,
   type MasteryAggregate,
   type ProgressView,
 } from '../domain/mastery.ts';
 import { currentStreakDays } from '../domain/streak.ts';
-import { AppError } from '../http/errors.ts';
 import {
   addDays,
   assertStudyDate,
+  isWithinGraceWindow,
   startOfKstDay,
   toStudyDate,
   type StudyDate,
 } from '../lib/kst.ts';
-import { findCarriedOverSessionId } from './study-session.ts';
 
 /**
  * 학습현황 (08 §2 GET /v1/progress, 02 UX 학습현황 화면).
@@ -77,7 +75,7 @@ export async function loadProgress(userId: string, now: Date): Promise<ProgressR
     .limit(1);
   const lastStreakDate =
     profile?.lastStreakDate == null ? null : assertStudyDate(profile.lastStreakDate);
-  const canFinishYesterday = (await findCarriedOverSessionId(userId, now, 'daily')) != null;
+  const { recentDays, canFinishYesterday } = await loadRecentDays(userId, now);
 
   return {
     ...view,
@@ -89,12 +87,15 @@ export async function loadProgress(userId: string, now: Date): Promise<ProgressR
       ),
       lastStreakDate,
     },
-    recentDays: await loadRecentDays(userId, now),
+    recentDays,
   };
 }
 
 /** 최근 7일 학습 이력. 학습하지 않은 날도 빈 칸으로 채워 달력처럼 쓸 수 있게 한다. */
-async function loadRecentDays(userId: string, now: Date): Promise<DailyRecord[]> {
+async function loadRecentDays(
+  userId: string,
+  now: Date,
+): Promise<{ recentDays: DailyRecord[]; canFinishYesterday: boolean }> {
   const today = toStudyDate(now);
   const from = addDays(today, -(RECENT_DAYS - 1));
 
@@ -169,7 +170,13 @@ async function loadRecentDays(userId: string, now: Date): Promise<DailyRecord[]>
     });
   }
 
-  return records;
+  // 빈 달력 칸도 completed=false다. 어제 실제로 시작한 일일 세션만 이월한다.
+  const yesterday = byDate.get(addDays(today, -1));
+  return {
+    recentDays: records,
+    canFinishYesterday:
+      isWithinGraceWindow(now) && yesterday != null && yesterday.completedAt == null,
+  };
 }
 
 /**
@@ -177,69 +184,62 @@ async function loadRecentDays(userId: string, now: Date): Promise<DailyRecord[]>
  *
  * void 처리된 문항을 집계에서 빼고 answers 이력으로부터 mastery 를 다시 만든다.
  * 멱등하다. 몇 번 돌려도 같은 결과가 된다.
- *
- * 7단계에서 void 이벤트와 배치 job 에 연결한다. 여기서는 재계산 자체만 제공한다.
  */
 export async function recalculateMastery(userId: string, now: Date): Promise<MasteryAggregate[]> {
-  try {
-    return await withLiveJournalSubject(userId, async () =>
-      db.transaction(async (tx) => {
-        // submitAnswer 와 같은 사용자 잠금을 snapshot 전에 잡는다.
-        // SELECT 를 트랜잭션 안으로 옮기는 것만으로는 READ COMMITTED 의 증분 유실을 막지 못한다.
-        const [user] = await tx
-          .select({ identityStatus: users.identityStatus })
-          .from(users)
-          .where(eq(users.id, userId))
-          .for('update');
-        // 삭제 배치는 이미 deleted 로 바꾼 사용자만 파기한다. 늦은 job 이 데이터를 되살리지 않는다.
-        if (user == null || user.identityStatus === 'deleted') return [];
+  const id = userId.toLowerCase();
+  const rows = await recalculateMasteryBatch([id], now);
+  return rows.map(({ userId: _id, ...area }) => area).sort(compareMasteryAreas);
+}
 
-        const facts = await tx
-          .select({
-            era: questionRevisions.era,
-            topic: questionRevisions.topic,
-            isCorrect: answers.isCorrect,
-            revisionStatus: questionRevisions.status,
-            answeredAt: answers.answeredAt,
-          })
-          .from(answers)
-          .innerJoin(studySessions, eq(studySessions.id, answers.sessionId))
-          .innerJoin(
-            studySessionItems,
-            and(
-              eq(studySessionItems.sessionId, answers.sessionId),
-              eq(studySessionItems.questionRevisionId, answers.questionRevisionId),
-            ),
-          )
-          .innerJoin(questionRevisions, eq(questionRevisions.id, answers.questionRevisionId))
-          .where(eq(studySessions.userId, userId));
+/** 원장과 사용자 행을 같은 순서로 잠근 뒤 묶음별로 확정한다. */
+export async function recalculateMasteryBatch(userIds: string[], now: Date) {
+  return await withLiveJournalSubjects(userIds, async (liveIds) => {
+    if (liveIds.length === 0) return [];
+    return await db.transaction(async (tx) => {
+      // 답안 제출과 같은 잠금을 먼저 잡고, 다음 SQL에서 최신 이력을 읽는다.
+      const locked = await tx
+        .select({ id: users.id, identityStatus: users.identityStatus })
+        .from(users)
+        .where(inArray(users.id, liveIds))
+        .orderBy(users.id)
+        .for('update');
+      const activeIds = locked
+        .filter((user) => user.identityStatus !== 'deleted')
+        .map((user) => user.id);
+      if (activeIds.length === 0) return [];
 
-        const aggregates = aggregateMastery(facts as AnswerFact[]);
-        // 전량 교체가 가장 단순하고 멱등하다. 사용자당 행 수가 최대 48개(시대 8 × 주제 6)라 부담이 없다.
-        await tx.delete(mastery).where(eq(mastery.userId, userId));
+      const aggregates = await tx
+        .select({
+          userId: studySessions.userId,
+          era: sql<Era>`${questionRevisions.era}`,
+          topic: sql<Topic>`${questionRevisions.topic}`,
+          seenCount: count(),
+          correctCount: sql<number>`count(*) filter (where ${answers.isCorrect})`.mapWith(Number),
+          lastSeenAt: sql`max(${answers.answeredAt})`.mapWith(answers.answeredAt),
+        })
+        .from(answers)
+        .innerJoin(studySessions, eq(studySessions.id, answers.sessionId))
+        .innerJoin(
+          studySessionItems,
+          and(
+            eq(studySessionItems.sessionId, answers.sessionId),
+            eq(studySessionItems.questionRevisionId, answers.questionRevisionId),
+          ),
+        )
+        .innerJoin(questionRevisions, eq(questionRevisions.id, answers.questionRevisionId))
+        .where(
+          and(inArray(studySessions.userId, activeIds), ne(questionRevisions.status, 'voided')),
+        )
+        .groupBy(studySessions.userId, questionRevisions.era, questionRevisions.topic);
 
-        if (aggregates.length > 0) {
-          await tx.insert(mastery).values(
-            aggregates.map((row) => ({
-              userId,
-              era: row.era,
-              topic: row.topic,
-              seenCount: row.seenCount,
-              correctCount: row.correctCount,
-              lastSeenAt: row.lastSeenAt,
-              recalculatedAt: now,
-            })),
-          );
-        }
-
-        return aggregates;
-      }),
-    );
-  } catch (error) {
-    // 원장 intent 는 main DB 반영보다 먼저 저장된다. 삭제 대상은 재계산할 필요가 없다.
-    if (error instanceof AppError && error.code === 'USER_DELETED') return [];
-    throw error;
-  }
+      // 유효한 답안이 하나도 남지 않은 사용자의 이전 숙련도도 지운다.
+      await tx.delete(mastery).where(inArray(mastery.userId, activeIds));
+      if (aggregates.length > 0) {
+        await tx.insert(mastery).values(aggregates.map((row) => ({ ...row, recalculatedAt: now })));
+      }
+      return aggregates;
+    });
+  });
 }
 
 /** KST 오늘 00:00 (테스트 및 조회 경계용) */
