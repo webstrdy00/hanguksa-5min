@@ -489,6 +489,66 @@ try {
     service('source', 'await runPendingDeletionJobs(); await replayDeletionJournal();');
     absent('source', id);
   });
+  check('isolateFailedDeletionDuringIncrementalReplay', () => {
+    const blocked = randomUUID();
+    const next = randomUUID();
+    fixture('source', blocked);
+    fixture('source', next);
+    service('source', 'await runPendingDeletionJobs();');
+    const cursor = () =>
+      Number(query('source', 'select replayed_ordinal from deletion_restore_state where id = 1'));
+    const before = cursor();
+    query(
+      'source',
+      `create sequence deletion_attempts;
+       create function reject_one_deletion() returns trigger language plpgsql as $$
+       begin perform nextval('deletion_attempts'); raise exception 'REHEARSAL_DELETE_REJECTED'; end $$;
+       create trigger reject_one_deletion before delete on users for each row
+       when (old.id = '${blocked}'::uuid) execute function reject_one_deletion();`,
+    );
+    try {
+      // 주 DB 반영 전 중단된 두 요청을 재생한다. 첫 계정의 파기만 실패한다.
+      service(
+        'source',
+        `const store = makeStore();
+         await store.append('${blocked}', new Date());
+         await store.append('${next}', new Date());
+         await runPendingDeletionJobs();`,
+      );
+      absent('source', next);
+      assert.equal(cursor(), before);
+      assert.equal(query('source', 'select last_value from deletion_attempts'), '1');
+      assert.equal(
+        query('source', `select status from deletion_jobs where subject_user_id = '${blocked}'`),
+        'failed',
+      );
+      assert.equal(
+        query('source', `select identity_status from users where id = '${blocked}'`),
+        'deleted',
+      );
+      assert.equal(
+        query(
+          'source',
+          `select push_target_status from notification_consents where user_id = '${blocked}'`,
+        ),
+        'revoked',
+      );
+      service('source', 'await runPendingDeletionJobs();');
+      assert.equal(query('source', 'select last_value from deletion_attempts'), '2');
+      service('source', 'await assert.rejects(() => replayDeletionJournal());');
+      assert.equal(query('source', 'select last_value from deletion_attempts'), '3');
+      assert.equal(cursor(), before);
+    } finally {
+      query(
+        'source',
+        'drop trigger reject_one_deletion on users; drop function reject_one_deletion(); drop sequence deletion_attempts;',
+      );
+    }
+    service('source', 'await runPendingDeletionJobs();');
+    assert.equal(cursor(), before + 2);
+    absent('source', blocked);
+    absent('source', next);
+  });
   check('unavailableGateAndRequestNoMutationOrSecretLeak', () => {
     const id = randomUUID();
     fixture('source', id);

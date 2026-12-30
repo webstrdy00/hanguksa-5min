@@ -53,6 +53,11 @@ export function WrongNotesScreen(): JSX.Element {
   const setTab = (value: Tab): void => setFilter({ tab: value, era });
   const setEra = (value: string | null): void => setFilter({ tab, era: value });
   const notes = useWrongNotes(tab, era, true);
+  // 복습 직후에는 다음 페이지의 시작 위치도 바뀐다. 진행 중인 갱신을 취소하지 않는다.
+  const loadMore = (): void => {
+    if (notes.isFetching || notes.isRefetchError || !notes.hasNextPage) return;
+    void notes.fetchNextPage({ cancelRefetch: false });
+  };
   // 받은 페이지를 한 목록으로 합친다. 페이지 사이에 목록이 바뀌어 겹친 문항은 한 번만 보여 준다.
   const pages = notes.data?.pages;
   const merged = useMemo(() => {
@@ -148,6 +153,17 @@ export function WrongNotesScreen(): JSX.Element {
         </div>
       </Section>
 
+      {notes.isRefetchError && notes.data != null && (
+        <Section>
+          <p role="status">오답 목록을 갱신하지 못했어요. 이전 목록을 보여드리고 있어요.</p>
+          <ErrorState
+            error={notes.error}
+            onRetry={
+              notes.isFetching ? undefined : () => void notes.refetch({ cancelRefetch: false })
+            }
+          />
+        </Section>
+      )}
       <AsyncBoundary
         query={{
           data: merged,
@@ -155,7 +171,7 @@ export function WrongNotesScreen(): JSX.Element {
           // 더 보기가 실패해도 이미 받은 목록은 그대로 둔다. 오류는 버튼 아래에 보여 준다.
           isError: notes.isError && !notes.isFetchNextPageError,
           error: notes.error,
-          refetch: () => void notes.refetch(),
+          refetch: () => void notes.refetch({ cancelRefetch: false }),
         }}
         loadingLabel="오답을 불러오고 있어요"
         empty={(data) =>
@@ -210,14 +226,15 @@ export function WrongNotesScreen(): JSX.Element {
               <div style={{ margin: '4px 0 24px' }}>
                 <ActionButton
                   variant="secondary"
-                  onClick={() => void notes.fetchNextPage()}
+                  onClick={loadMore}
+                  disabled={notes.isFetching || notes.isRefetchError}
                   pending={notes.isFetchingNextPage}
                   pendingLabel="오답을 더 불러오고 있어요"
                 >
                   더 보기 ({data.items.length}/{data.total})
                 </ActionButton>
                 {notes.isFetchNextPageError && (
-                  <ErrorState error={notes.error} onRetry={() => void notes.fetchNextPage()} />
+                  <ErrorState error={notes.error} onRetry={loadMore} />
                 )}
               </div>
             )}
