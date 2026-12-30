@@ -6,6 +6,7 @@ import {
   NOTIFICATION_OFF_GUIDE,
   requestNotificationAgreement,
   saveConsent,
+  type ConsentResult,
   type ConsentState,
 } from '../notifications/consent.ts';
 import { colors } from '../theme.ts';
@@ -26,6 +27,7 @@ export function NotificationSetting(): JSX.Element {
   const [consent, setConsent] = useState<ConsentState | null>(null);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
+  const [unsaved, setUnsaved] = useState<ConsentResult | null>(null);
   const [error, setError] = useState<unknown>(null);
 
   const available = canRequestAgreement();
@@ -51,8 +53,11 @@ export function NotificationSetting(): JSX.Element {
     setError(null);
 
     try {
-      const result = await requestNotificationAgreement();
+      // 토스 동의와 서버 기록은 별개다. 저장만 실패하면 같은 결과로 PUT만 재시도한다.
+      const result = unsaved ?? (await requestNotificationAgreement());
+      setUnsaved(result);
       const saved = await saveConsent(result);
+      setUnsaved(null);
       setConsent(saved);
 
       if (result !== 'agreementRejected') {
@@ -104,33 +109,42 @@ export function NotificationSetting(): JSX.Element {
         {agreed ? (
           <StatusTag tone="correct">동의했어요</StatusTag>
         ) : (
-          <StatusTag tone="neutral">꺼짐</StatusTag>
+          <StatusTag tone="neutral">토스에서 확인</StatusTag>
         )}
         <span style={{ fontSize: 15, lineHeight: 1.5, color: colors.textSecondary }}>
           매일 한 번, 오늘의 5문제가 준비됐다고 알려드려요.
         </span>
       </div>
 
-      {error != null && <ErrorState error={error} onRetry={() => void load()} />}
-
-      {/* 동의한 사람에게는 환경과 상관없이 끄는 경로를 안내한다. "켜 수 없어요"와 섞이지 않게 한다. */}
-      {agreed ? (
-        <p style={noteStyle}>알림은 {NOTIFICATION_OFF_GUIDE}</p>
-      ) : !available ? (
-        // 알림을 연 번들에서만 이 화면이 보이므로, 여기는 동의 화면을 지원하지 않는 토스 앱 버전이다.
-        <p style={noteStyle}>
-          지금 토스 앱 버전에서는 알림을 켜 수 없어요. 토스 앱을 최신 버전으로 업데이트하면 켜 수
-          있어요.
+      {unsaved != null && (
+        <p role="status" style={noteStyle}>
+          {pending
+            ? '동의 결과를 저장하고 있어요.'
+            : '동의 결과를 저장하지 못했어요. 다시 시도하면 저장만 진행해요.'}
         </p>
-      ) : (
-        <ActionButton
-          onClick={() => void enable()}
-          pending={pending}
-          pendingLabel="동의 화면을 여는 중이에요"
-        >
-          알림 받기
-        </ActionButton>
       )}
+      {error != null && (
+        <ErrorState error={error} onRetry={() => void (unsaved == null ? load() : enable())} />
+      )}
+
+      <p style={noteStyle}>알림은 {NOTIFICATION_OFF_GUIDE}</p>
+      {!agreed &&
+        unsaved == null &&
+        (!available ? (
+          // 알림을 연 번들에서만 이 화면이 보이므로, 여기는 동의 화면을 지원하지 않는 토스 앱 버전이다.
+          <p style={noteStyle}>
+            지금 토스 앱 버전에서는 알림을 켤 수 없어요. 토스 앱을 최신 버전으로 업데이트하면 켤 수
+            있어요.
+          </p>
+        ) : (
+          <ActionButton
+            onClick={() => void enable()}
+            pending={pending}
+            pendingLabel="동의 화면을 여는 중이에요"
+          >
+            알림 받기
+          </ActionButton>
+        ))}
     </div>
   );
 }

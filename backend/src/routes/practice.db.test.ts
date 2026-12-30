@@ -9,6 +9,7 @@ import {
   truncateAll,
 } from '../db/test-helpers.ts';
 import type { AppInstance } from '../http/types.ts';
+import { startPracticeRound, startTodaySession } from '../services/study-session.ts';
 
 /**
  * 추가 연습 통합 테스트 (AGENTS.md §9 #19).
@@ -336,6 +337,73 @@ describe('추가 연습 결과 반영 범위', () => {
     const reviews = nextDay.items.filter((item) => item.slotSource === 'review');
     expect(reviews).toHaveLength(2);
     expect(reviews.every((item) => practiceIds.has(item.questionRevisionId))).toBe(true);
+  });
+
+  it('유예 중 어제 연습의 미응답 문항은 오늘 학습에 다시 배정하지 않는다', async () => {
+    await finish(await startToday(), true);
+    const previous = await startedPractice();
+    vi.setSystemTime(new Date('2026-08-17T15:30:00Z'));
+    await bootstrap();
+    const today = await startToday();
+    const reserved = new Set(previous.items.map((item) => item.questionRevisionId));
+    expect(today.items.filter((item) => reserved.has(item.questionRevisionId))).toHaveLength(0);
+    expect((await finish(today, false)).statusCode).toBe(200);
+    expect((await finish(previous, true)).statusCode).toBe(200);
+    const [row] = await sql<
+      { count: number }[]
+    >`select count(*)::int as count from user_question_state
+      where last_result = 'wrong' and interval_step = 1 and review_due_at = '2026-08-18T15:00:00Z'`;
+    expect(row?.count).toBe(5);
+  });
+
+  it.each(['daily-first', 'concurrent'])(
+    '자정 직전 연습 요청이 늦어져도 다음 날 일일 배정과 겹치지 않는다 (%s)',
+    async (order) => {
+      await finish(await startToday(), true);
+      const [user] = await sql<{ id: string }[]>`select id from users`;
+      const before = new Date('2026-08-17T14:59:59.999Z');
+      const after = new Date('2026-08-17T15:00:00Z');
+      const today = startTodaySession(user!.id, after);
+      if (order === 'daily-first') await today;
+      const [daily, practice] = await Promise.all([today, startPracticeRound(user!.id, before)]);
+      expect(practice.current?.items).toHaveLength(5);
+      const reserved = new Set(practice.current!.items.map((item) => item.questionRevisionId));
+      expect(daily.items.filter((item) => reserved.has(item.questionRevisionId))).toHaveLength(0);
+    },
+  );
+
+  it('유예 중 어제 연습에서 이미 틀린 문제는 복습하되 남은 문제는 보호한다', async () => {
+    await finish(await startToday(), true);
+    const previous = await startedPractice();
+    const wrongId = previous.items[0]!.questionRevisionId;
+    const answer = await app.inject({
+      method: 'POST',
+      url: `/v1/sessions/${previous.session.id}/answer`,
+      headers: auth(),
+      payload: { questionRevisionId: wrongId, selectedIndex: 1 },
+    });
+    expect(answer.statusCode).toBe(200);
+    vi.setSystemTime(new Date('2026-08-17T15:00:00Z'));
+    await bootstrap();
+    const today = await startToday();
+    const ids = today.items.map((item) => item.questionRevisionId);
+    expect(ids).toContain(wrongId);
+    for (const item of previous.items.slice(1)) expect(ids).not.toContain(item.questionRevisionId);
+    expect((await startToday()).session.id).toBe(today.session.id);
+  });
+
+  it('유예 중 5개를 채울 수 없으면 중복 배정하지 않고 01시부터 다시 출제한다', async () => {
+    await finish(await startToday(), true);
+    const previous = await startedPractice();
+    const ids = previous.items.map((item) => item.questionRevisionId);
+    await sql`update question_revisions set status = 'retired' where id not in ${sql(ids)}`;
+    vi.setSystemTime(new Date('2026-08-17T15:59:59Z'));
+    await bootstrap();
+    const blocked = await app.inject({ method: 'POST', url: '/v1/study/today', headers: auth() });
+    expect(blocked.statusCode).toBe(503);
+    vi.setSystemTime(new Date('2026-08-17T16:00:00Z'));
+    const daily = await startToday();
+    expect(daily.items).toHaveLength(5);
   });
 
   it('유예 중 어제 연습과 오늘 일일 학습을 구분하고 01시에 어제 연습을 닫는다', async () => {

@@ -105,16 +105,7 @@ export async function requestDeletion(
       })
       .where(eq(users.id, userId));
 
-    await tx
-      .update(notificationConsents)
-      .set({
-        functionalAgreed: false,
-        functionalAgreedAt: null,
-        marketingAgreed: false,
-        marketingAgreedAt: null,
-        pushTargetStatus: 'revoked',
-      })
-      .where(eq(notificationConsents.userId, userId));
+    await revokeConsents(tx, userId);
     if (getDeletionJournal() != null) {
       await tx.execute(sql`select set_config('app.deletion_journal_recorded', 'on', true)`);
     }
@@ -139,13 +130,44 @@ export async function requestDeletion(
   return { jobId };
 }
 
+async function revokeConsents(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  userId: string,
+) {
+  await tx
+    .update(notificationConsents)
+    .set({
+      functionalAgreed: false,
+      functionalAgreedAt: null,
+      marketingAgreed: false,
+      marketingAgreedAt: null,
+      pushTargetStatus: 'revoked',
+    })
+    .where(eq(notificationConsents.userId, userId));
+}
+
+async function recordDeletionFailure(jobId: string): Promise<boolean> {
+  const [failed] = await db
+    .update(deletionJobs)
+    .set({ status: 'failed', lastError: 'DELETION_EXECUTION_FAILED', updatedAt: new Date() })
+    .where(
+      and(
+        eq(deletionJobs.id, jobId),
+        inArray(deletionJobs.status, ['requested', 'failed', 'in_progress']),
+      ),
+    )
+    .returning({ id: deletionJobs.id });
+  if (failed != null) logger.error({ jobId }, 'deletion_job_failed');
+  return failed != null;
+}
+
 /**
  * 삭제 이행 배치.
  *
  * 멱등하다. 중간에 실패해도 다시 돌리면 같은 상태가 된다.
  */
 export async function runPendingDeletionJobs(limit = 50, now = new Date()): Promise<number> {
-  await replayDeletionJournal(false, now);
+  const failedInReplay = await replayDeletionJournal(false, now);
   const pending = await db
     .select({ id: deletionJobs.id, subjectUserId: deletionJobs.subjectUserId })
     .from(deletionJobs)
@@ -156,24 +178,11 @@ export async function runPendingDeletionJobs(limit = 50, now = new Date()): Prom
   let processed = 0;
 
   for (const job of pending) {
+    if (failedInReplay.has(job.id)) continue;
     try {
       if (await executeDeletion(job.id, job.subjectUserId, now)) processed += 1;
     } catch {
-      await db
-        .update(deletionJobs)
-        .set({
-          status: 'failed',
-          lastError: 'DELETION_EXECUTION_FAILED',
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(deletionJobs.id, job.id),
-            inArray(deletionJobs.status, ['requested', 'failed', 'in_progress']),
-          ),
-        );
-
-      logger.error({ jobId: job.id }, 'deletion_job_failed');
+      await recordDeletionFailure(job.id);
     }
   }
 
@@ -227,6 +236,7 @@ async function executeDeletion(
       .where(eq(deletionJobs.id, jobId))
       .for('update', force ? {} : { skipLocked: true });
     if (job == null || (!force && job.status === 'completed')) return null;
+
     // 이미 끝난 작업을 다시 확인하는 경우(기동 시 원장 재적용)다. 최초 이행 기록은 바꾸지 않는다.
     const reapplying = job.status === 'completed';
     if (!reapplying) {
@@ -301,6 +311,9 @@ async function executeDeletion(
     // ---------------------------------------------------------------------
     // 3. 푸시 대상 — 동의 정보와 발송 대상 제거 (공통 04 §5 "푸시 대상 즉시 무효화")
     // ---------------------------------------------------------------------
+    // 숙련도 정리 중에는 다른 작업이 탈퇴 상태를 읽을 수 있어야 한다.
+    // 동의 행을 지우기 직전에만 접수·재생과 같은 순서(사용자 → 동의)로 잠근다.
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
     const removedConsents = await tx
       .delete(notificationConsents)
       .where(eq(notificationConsents.userId, userId))
@@ -391,9 +404,13 @@ async function executeDeletion(
  * 다시 파기하더라도 completed job의 최초 이행 기록(시각·건수)은 보존한다.
  * 실행 오류/불완전 원장은 전파하여 listen과 worker 시작을 막는다.
  */
-export async function replayDeletionJournal(full = true, now = new Date()): Promise<void> {
+export async function replayDeletionJournal(
+  full = true,
+  now = new Date(),
+): Promise<ReadonlySet<string>> {
+  const failed = new Set<string>();
   const journal = getDeletionJournal();
-  if (journal == null) return;
+  if (journal == null) return failed;
   await assertDeletionJournalBinding();
   const [state] = await db
     .select()
@@ -408,7 +425,7 @@ export async function replayDeletionJournal(full = true, now = new Date()): Prom
     for (const entry of entries) {
       if (entry.ordinal > ceiling) break;
       if (entry.ordinal !== after + 1) throw new AppError('DEPENDENCY_UNAVAILABLE');
-      const jobId = await db.transaction(async (tx) => {
+      const job = await db.transaction(async (tx) => {
         await tx
           .update(users)
           .set({
@@ -419,13 +436,15 @@ export async function replayDeletionJournal(full = true, now = new Date()): Prom
             anonKeyKeyVersion: null,
           })
           .where(eq(users.id, entry.userId));
+        // 원장만 기록된 접수도 실제 파기를 시도하기 전에 동의를 무효화한다.
+        await revokeConsents(tx, entry.userId);
         const [existing] = await tx
-          .select({ id: deletionJobs.id })
+          .select({ id: deletionJobs.id, status: deletionJobs.status })
           .from(deletionJobs)
           .where(eq(deletionJobs.subjectUserId, entry.userId))
           .orderBy(deletionJobs.id)
           .limit(1);
-        if (existing != null) return existing.id;
+        if (existing != null) return existing;
         await tx.execute(sql`select set_config('app.deletion_journal_recorded', 'on', true)`);
         const [created] = await tx
           .insert(deletionJobs)
@@ -435,25 +454,30 @@ export async function replayDeletionJournal(full = true, now = new Date()): Prom
             status: 'requested',
             steps: [],
           })
-          .returning({ id: deletionJobs.id });
+          .returning({ id: deletionJobs.id, status: deletionJobs.status });
         if (created == null) throw new AppError('INTERNAL_ERROR');
-        return created.id;
+        return created;
       });
-      if (!(await executeDeletion(jobId, entry.userId, now, true))) {
-        throw new AppError('DEPENDENCY_UNAVAILABLE');
+      // 앞선 실패로 같은 구간을 다시 읽어도 완료 기록과 잔존 여부를 모두 확인한다.
+      if (full || job.status !== 'completed' || (await hasDeletionRemnants(entry.userId))) {
+        let executed: boolean;
+        try {
+          executed = await executeDeletion(job.id, entry.userId, now, true);
+        } catch (error) {
+          // 기동·복원, 이행 증거 재적용, 원장·검증 오류는 격리하지 않는다.
+          if (full || job.status === 'completed' || !(await recordDeletionFailure(job.id)))
+            throw error;
+          failed.add(job.id);
+          after = entry.ordinal;
+          continue;
+        }
+        if (!executed || (await hasDeletionRemnants(entry.userId))) {
+          throw new AppError('DEPENDENCY_UNAVAILABLE');
+        }
       }
-      const remnants = await db.execute(sql`
-        select 1 from users where id = ${entry.userId}::uuid
-        union all select 1 from notification_consents where user_id = ${entry.userId}::uuid
-        union all select 1 from study_sessions where user_id = ${entry.userId}::uuid
-        union all select 1 from user_question_state where user_id = ${entry.userId}::uuid
-        union all select 1 from mastery where user_id = ${entry.userId}::uuid
-        union all select 1 from idempotency_keys where user_id = ${entry.userId}::uuid
-        union all select 1 from question_reports where reporter_user_id = ${entry.userId}::uuid
-        limit 1
-      `);
-      if (remnants.length !== 0) throw new AppError('DEPENDENCY_UNAVAILABLE');
+      // 조회 순번은 계속 진행하되 영속 순번은 연속으로 파기가 확인된 지점까지만 쓴다.
       after = entry.ordinal;
+      if (failed.size > 0) continue;
       await db
         .update(deletionRestoreState)
         .set({
@@ -462,6 +486,21 @@ export async function replayDeletionJournal(full = true, now = new Date()): Prom
         .where(eq(deletionRestoreState.id, 1));
     }
   }
+  return failed;
+}
+
+async function hasDeletionRemnants(userId: string): Promise<boolean> {
+  const remnants = await db.execute(sql`
+    select 1 from users where id = ${userId}::uuid
+    union all select 1 from notification_consents where user_id = ${userId}::uuid
+    union all select 1 from study_sessions where user_id = ${userId}::uuid
+    union all select 1 from user_question_state where user_id = ${userId}::uuid
+    union all select 1 from mastery where user_id = ${userId}::uuid
+    union all select 1 from idempotency_keys where user_id = ${userId}::uuid
+    union all select 1 from question_reports where reporter_user_id = ${userId}::uuid
+    limit 1
+  `);
+  return remnants.length !== 0;
 }
 
 export interface DeletionStatusView {

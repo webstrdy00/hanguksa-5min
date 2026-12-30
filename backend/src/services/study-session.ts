@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { questionRevisions, questions } from '../db/schema/content.ts';
 import { users } from '../db/schema/identity.ts';
@@ -178,21 +178,28 @@ async function loadSessionView(sessionId: string): Promise<SessionView> {
   };
 }
 
+type StudyTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+interface NewSession {
+  userId: string;
+  studyDate: StudyDate;
+  practiceRound: number;
+  now: Date;
+}
+
 interface SchedulingContext {
   targetExamId: string | null;
   input: SchedulerInput;
 }
 
 /** 출제 후보·복습 상태·숙련도를 한 번에 읽는다. 오늘 학습과 추가 연습이 같은 입력을 쓴다. */
-async function loadSchedulingContext(userId: string, now: Date): Promise<SchedulingContext> {
-  const [profile] = await db
-    .select({ targetGrade: users.targetGrade, targetExamId: users.targetExamId })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-
+async function loadSchedulingContext(
+  tx: StudyTransaction,
+  params: NewSession,
+): Promise<SchedulingContext> {
+  const { userId, now, practiceRound } = params;
   // 출제 후보는 published revision 뿐이다. retired/voided 는 제외된다 (08 §4).
-  const poolRows = await db
+  const poolRows = await tx
     .select({
       canonicalQuestionId: questionRevisions.questionId,
       revisionId: questionRevisions.id,
@@ -202,7 +209,6 @@ async function loadSchedulingContext(userId: string, now: Date): Promise<Schedul
     })
     .from(questionRevisions)
     .where(eq(questionRevisions.status, 'published'));
-
   if (poolRows.length < SESSION_SIZE) {
     // 문항이 모자라면 반쪽 세션을 만들지 않는다. 운영 문제이므로 503 으로 알린다.
     throw new AppError('DEPENDENCY_UNAVAILABLE', {
@@ -211,7 +217,18 @@ async function loadSchedulingContext(userId: string, now: Date): Promise<Schedul
     });
   }
 
-  const stateRows = await db
+  // 배정과 답안 제출이 겹쳐도 복습 상태와 미응답 목록이 서로 다른 시점을 보지 않게 한다.
+  // 자정 양쪽의 배정 요청은 같은 사용자 행을 잠그고, 일반 일일 학습은 잠그지 않는다.
+  const profileQuery = tx
+    .select({ targetGrade: users.targetGrade, targetExamId: users.targetExamId })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  const [profile] = await (practiceRound > 0 || isWithinGraceWindow(now)
+    ? profileQuery.for('no key update')
+    : profileQuery);
+
+  const stateRows = await tx
     .select({
       canonicalQuestionId: userQuestionState.canonicalQuestionId,
       reviewDueAt: userQuestionState.reviewDueAt,
@@ -220,7 +237,7 @@ async function loadSchedulingContext(userId: string, now: Date): Promise<Schedul
     .from(userQuestionState)
     .where(eq(userQuestionState.userId, userId));
 
-  const masteryRows = await db
+  const masteryRows = await tx
     .select({
       era: mastery.era,
       topic: mastery.topic,
@@ -262,23 +279,86 @@ async function findSessionId(
   return row?.id ?? null;
 }
 
-/**
- * 세션과 5개 슬롯을 한 트랜잭션에 넣는다.
- *
- * UNIQUE(user_id, study_date, practice_round) 가 같은 회차의 중복 생성을 막는다.
- * 동시 요청이 먼저 만들었다면 그 세션을 그대로 돌려준다.
- */
-async function createSession(params: {
-  userId: string;
-  studyDate: StudyDate;
-  practiceRound: number;
-  targetExamId: string | null;
-  selection: SelectedSlot[];
-}): Promise<string> {
-  const { userId, studyDate, practiceRound, targetExamId, selection } = params;
+async function selectSlots(
+  tx: StudyTransaction,
+  params: NewSession,
+  input: SchedulerInput,
+): Promise<SelectedSlot[]> {
+  const { userId, studyDate, practiceRound } = params;
+  const practice = practiceRound > 0;
+  const excluded = new Set<string>();
 
+  if (practice || isWithinGraceWindow(input.now)) {
+    const sessions = tx
+      .select({ id: studySessionItems.canonicalQuestionId })
+      .from(studySessions)
+      .innerJoin(studySessionItems, eq(studySessionItems.sessionId, studySessions.id));
+    const mine = eq(studySessions.userId, userId);
+    const reserved = practice
+      ? await sessions.where(
+          and(
+            mine,
+            or(
+              eq(studySessions.studyDate, studyDate),
+              // 자정 직전 접수한 연습보다 다음 날 일일 학습이 먼저 배정될 수 있다.
+              and(
+                eq(studySessions.studyDate, addDays(studyDate, 1)),
+                eq(studySessions.practiceRound, 0),
+              ),
+            ),
+          ),
+        )
+      : await sessions
+          .leftJoin(
+            answers,
+            and(
+              eq(answers.sessionId, studySessionItems.sessionId),
+              eq(answers.questionRevisionId, studySessionItems.questionRevisionId),
+            ),
+          )
+          .where(
+            and(
+              mine,
+              eq(studySessions.studyDate, addDays(studyDate, -1)),
+              gt(studySessions.practiceRound, 0),
+              isNull(studySessions.completedAt),
+              // 이미 틀린 문항은 오늘의 정상적인 복습 후보가 될 수 있다.
+              isNull(answers.sessionId),
+            ),
+          );
+    for (const row of reserved) excluded.add(row.id);
+  }
+
+  const selection = practice
+    ? selectPracticeSet({ ...input, excludeCanonicalIds: excluded })
+    : selectDailySet(
+        excluded.size === 0
+          ? input
+          : {
+              ...input,
+              pool: input.pool.filter((question) => !excluded.has(question.canonicalQuestionId)),
+            },
+      );
+  if (selection.length === SESSION_SIZE) return selection;
+  if (practice) {
+    throw new AppError('STATE_CONFLICT', {
+      userMessage: '지금은 더 풀 수 있는 새 문제가 없어요. 내일 다시 만나요.',
+      details: { reason: 'practice_pool_exhausted', selected: selection.length },
+    });
+  }
+  throw new AppError('DEPENDENCY_UNAVAILABLE', {
+    userMessage: '오늘의 문제를 준비하는 중이에요. 잠시 후 다시 시도해주세요.',
+    details: { selected: selection.length, required: SESSION_SIZE },
+  });
+}
+
+/** 배정 확인과 5개 슬롯 삽입을 묶고, 같은 회차를 먼저 만든 요청이 있으면 그 세션을 돌려준다. */
+async function createSession(params: NewSession): Promise<string> {
+  const { userId, studyDate, practiceRound } = params;
   try {
     return await db.transaction(async (tx) => {
+      const { input, targetExamId } = await loadSchedulingContext(tx, params);
+      const selection = await selectSlots(tx, params, input);
       const [created] = await tx
         .insert(studySessions)
         .values({
@@ -327,22 +407,11 @@ export async function startTodaySession(userId: string, now: Date): Promise<Sess
   const existing = await findSessionId(userId, studyDate, 0);
   if (existing != null) return await loadSessionView(existing);
 
-  const context = await loadSchedulingContext(userId, now);
-  const selection = selectDailySet(context.input);
-
-  if (selection.length < SESSION_SIZE) {
-    throw new AppError('DEPENDENCY_UNAVAILABLE', {
-      userMessage: '오늘의 문제를 준비하는 중이에요. 잠시 후 다시 시도해주세요.',
-      details: { selected: selection.length, required: SESSION_SIZE },
-    });
-  }
-
   const sessionId = await createSession({
     userId,
     studyDate,
     practiceRound: 0,
-    targetExamId: context.targetExamId,
-    selection,
+    now,
   });
   return await loadSessionView(sessionId);
 }
@@ -539,38 +608,12 @@ export async function startPracticeRound(userId: string, now: Date): Promise<Pra
     });
   }
 
-  const usedToday = await db
-    .select({ canonicalQuestionId: studySessionItems.canonicalQuestionId })
-    .from(studySessionItems)
-    .where(
-      inArray(
-        studySessionItems.sessionId,
-        rows.map((row) => row.id),
-      ),
-    );
-
-  const context = await loadSchedulingContext(userId, now);
-  const selection = selectPracticeSet({
-    ...context.input,
-    excludeCanonicalIds: new Set(usedToday.map((row) => row.canonicalQuestionId)),
-  });
-
-  if (selection.length < SESSION_SIZE) {
-    // 문항이 바닥난 것은 재시도로 풀리지 않는다. 사용자가 판단할 수 있게 409 로 알린다.
-    throw new AppError('STATE_CONFLICT', {
-      userMessage: '지금은 더 풀 수 있는 새 문제가 없어요. 내일 다시 만나요.',
-      details: { reason: 'practice_pool_exhausted', selected: selection.length },
-    });
-  }
-
   await createSession({
     userId,
     studyDate,
     practiceRound: latest.practiceRound + 1,
-    targetExamId: context.targetExamId,
-    selection,
+    now,
   });
-
   return await getPracticeStatus(userId, now);
 }
 
@@ -742,7 +785,7 @@ export async function submitAnswer(
  * 문항이 새 revision 으로 바뀌어도 사용자의 복습 상태는 그대로 이어진다.
  */
 async function applyReviewState(
-  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  tx: StudyTransaction,
   params: {
     userId: string;
     canonicalQuestionId: string;
@@ -791,7 +834,7 @@ async function applyReviewState(
  * 나중에 void 되면 7단계의 재계산 job 이 mastery 를 다시 계산한다 (07 §9).
  */
 async function applyMastery(
-  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  tx: StudyTransaction,
   params: {
     userId: string;
     era: string;
@@ -832,7 +875,7 @@ interface SessionProgress {
 
 async function countProgress(
   sessionId: string,
-  executor: Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db = db,
+  executor: StudyTransaction | typeof db = db,
 ): Promise<SessionProgress> {
   const rows = await executor
     .select({

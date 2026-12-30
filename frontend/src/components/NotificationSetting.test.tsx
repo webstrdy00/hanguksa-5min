@@ -19,11 +19,12 @@ const OFF_CONSENT = {
   functionalAgreedAt: null,
   marketingAgreed: false,
   marketingAgreedAt: null,
-  pushTargetStatus: 'none',
+  pushTargetStatus: 'revoked',
 };
 const ON_CONSENT = {
   ...OFF_CONSENT,
   functionalAgreed: true,
+  pushTargetStatus: 'active',
   functionalAgreedAt: '2026-12-19T12:00:00Z',
 };
 
@@ -52,18 +53,18 @@ it('동의 화면을 지원하지 않는 토스 앱이면 버튼 대신 업데�
   notification.requestAgreement.isSupported.mockReturnValue(false);
   vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ consent: OFF_CONSENT })));
   await renderSetting('hanguksa5min-MOCK-daily');
-  expect(await screen.findByText(/지금 토스 앱 버전에서는 알림을 켜 수 없어요/)).toBeTruthy();
+  expect(await screen.findByText(/지금 토스 앱 버전에서는 알림을 켤 수 없어요/)).toBeTruthy();
   expect(screen.queryByText(/토스 앱에서 열면/)).toBeNull();
   expect(screen.queryByRole('button', { name: '알림 받기' })).toBeNull();
 });
 
-it('동의한 사람은 지원하지 않는 환경에서도 끄는 경로만 보고 켜 수 없다는 안내는 없다', async () => {
+it('동의한 사람은 지원하지 않는 환경에서도 끄는 경로만 보고 켤 수 없다는 안내는 없다', async () => {
   notification.requestAgreement.isSupported.mockReturnValue(false);
   vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ consent: ON_CONSENT })));
   await renderSetting('hanguksa5min-MOCK-daily');
   expect(await screen.findByText('동의했어요')).toBeTruthy();
   expect(screen.getByText(/알림은 화면 오른쪽 위 더보기/)).toBeTruthy();
-  expect(screen.queryByText(/켜 수 없어요/)).toBeNull();
+  expect(screen.queryByText(/켤 수 없어요/)).toBeNull();
 });
 
 it('동의하면 서버에 기록하고, 앱에서 끄는 대신 토스 설정 경로를 안내한다', async () => {
@@ -106,6 +107,53 @@ it('동의하면 서버에 기록하고, 앱에서 끄는 대신 토스 설정 �
   );
 });
 
+it.each(['unknown', 'revoked'])(
+  '기존 %s 기록만으로 꺼짐을 단정하지 않고 토스 설정 경로를 안내한다',
+  async (pushTargetStatus) => {
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(Response.json({ consent: { ...OFF_CONSENT, pushTargetStatus } })),
+    );
+    await renderSetting('hanguksa5min-MOCK-daily');
+    expect(await screen.findByRole('button', { name: '알림 받기' })).toBeTruthy();
+    expect(screen.queryByText('꺼짐')).toBeNull();
+    expect(screen.getByText(/서비스별 알림/)).toBeTruthy();
+  },
+);
+
+it.each(['newAgreement', 'alreadyAgreed', 'agreementRejected'])(
+  '%s 저장 실패 후 토스 동의를 다시 요청하지 않고 같은 결과만 재전송한다',
+  async (result) => {
+    const puts: unknown[] = [];
+    const agreed = result !== 'agreementRejected';
+    vi.stubGlobal('fetch', async (_input: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return Response.json({ consent: OFF_CONSENT });
+      puts.push(JSON.parse(String(init.body)));
+      if (puts.length === 1) throw new Error('network');
+      return Response.json({ consent: agreed ? ON_CONSENT : OFF_CONSENT });
+    });
+    notification.requestAgreement.mockImplementation(
+      ({ onEvent }: { onEvent: (event: { type: string }) => void }) => {
+        queueMicrotask(() => onEvent({ type: result }));
+        return () => undefined;
+      },
+    );
+    await renderSetting('hanguksa5min-MOCK-daily');
+    await userEvent.click(await screen.findByRole('button', { name: '알림 받기' }));
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    expect(analytics.log).not.toHaveBeenCalled();
+    if (agreed) {
+      expect(screen.queryByText('꺼짐')).toBeNull();
+      expect(screen.getByText(/서비스별 알림/)).toBeTruthy();
+    }
+    await userEvent.click(retry);
+    if (agreed) expect(await screen.findByText('동의했어요')).toBeTruthy();
+    else expect(await screen.findByRole('button', { name: '알림 받기' })).toBeTruthy();
+    expect(puts).toEqual(Array(2).fill({ result, channel: 'functional' }));
+    expect(notification.requestAgreement).toHaveBeenCalledTimes(1);
+    expect(analytics.log).toHaveBeenCalledTimes(agreed ? 1 : 0);
+  },
+);
+
 it('동의를 거절해도 기록만 하고 전환 지표는 남기지 않는다', async () => {
   vi.stubGlobal('fetch', (_input: string, init?: RequestInit) =>
     Promise.resolve(Response.json({ consent: OFF_CONSENT, method: init?.method })),
@@ -120,7 +168,7 @@ it('동의를 거절해도 기록만 하고 전환 지표는 남기지 않는다
   await userEvent.click(await screen.findByRole('button', { name: '알림 받기' }));
   await waitFor(() => expect(notification.requestAgreement).toHaveBeenCalledTimes(1));
   expect(await screen.findByRole('button', { name: '알림 받기' })).toBeTruthy();
-  expect(screen.getByText('꺼짐')).toBeTruthy();
+  expect(screen.getByText('토스에서 확인')).toBeTruthy();
   expect(analytics.log).not.toHaveBeenCalled();
 });
 

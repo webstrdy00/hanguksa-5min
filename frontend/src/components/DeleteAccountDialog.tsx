@@ -1,10 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ApiError, request, setAccessToken } from '../api/client.ts';
-import {
-  fetchConsent,
-  NOTIFICATION_OFF_GUIDE,
-  notificationsLaunched,
-} from '../notifications/consent.ts';
+import { NOTIFICATION_OFF_GUIDE, notificationsLaunched } from '../notifications/consent.ts';
 import { colors } from '../theme.ts';
 import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './common.tsx';
 
@@ -16,9 +12,8 @@ import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './c
  * - 삭제 후에는 토큰을 즉시 버려 이후 요청이 나가지 않게 한다.
  *
  * 학습 알림 (AGENTS §9 #23): 동의와 발송은 토스가 관리하고 앱에는 철회 API 가 없다.
- * 탈퇴해도 알림은 계속 오므로, 동의 기록이 있거나 확인할 수 없으면 끄는 경로를
- * 탈퇴 전과 접수 화면에서 안내한다. 알림을 연 적 없는 번들(템플릿 코드 없음)에서는 안내하지 않는다. 접수 후에도 미니앱이 열려 있어 더보기에서 바로 끌 수 있다.
- * 동의 기록은 삭제 요청 전에 읽는다. 요청 후에는 토큰이 없다.
+ * 이전 거절 기록만 남아도 이후 동의가 토스에 저장됐을 수 있다.
+ * 알림을 제공하는 번들에서는 수신 중인 사용자를 위해 해제 방법을 항상 안내한다.
  *
  * 다크패턴은 쓰지 않는다. 닫기가 기본이고 삭제 버튼을 숨기거나 미루지 않는다 (02 UX §5).
  *
@@ -40,27 +35,7 @@ export function DeleteAccountDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [jobId, setJobId] = useState<string | null>(null);
-  // true: 동의 기록 있음 / false: 없음 / null: 아직 모름·조회 실패 (안내를 보여 준다)
-  const [notificationAgreed, setNotificationAgreed] = useState<boolean | null>(() =>
-    notificationsLaunched() ? null : false,
-  );
-
-  useEffect(() => {
-    if (!notificationsLaunched()) return;
-    let active = true;
-    fetchConsent()
-      .then((consent) => {
-        if (active) setNotificationAgreed(consent.functionalAgreed);
-      })
-      .catch(() => {
-        // 확인하지 못하면 안내를 남긴다. 삭제 자체는 막지 않는다.
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const showNotificationGuide = notificationAgreed !== false;
+  const showNotificationGuide = notificationsLaunched();
 
   const submit = async (): Promise<void> => {
     setPending(true);
@@ -151,7 +126,10 @@ export function DeleteAccountDialog({
           >
             <li>학습 기록, 오답노트, 연속 학습일이 모두 사라져요.</li>
             {showNotificationGuide && (
-              <li>학습 알림은 탈퇴해도 꺼지지 않아요. 접수 후 안내하는 곳에서 따로 꺼 주세요.</li>
+              <li>
+                받고 있는 학습 알림은 탈퇴해도 꺼지지 않아요. 접수 후 안내하는 곳에서 따로 꺼
+                주세요.
+              </li>
             )}
             <li>되돌릴 수 없어요.</li>
           </ul>

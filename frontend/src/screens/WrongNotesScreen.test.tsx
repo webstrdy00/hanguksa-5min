@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -168,9 +168,8 @@ it.each([
   15_000,
 );
 
-it('50개를 넘는 오답은 더 보기로 다음 페이지를 이어 붙인다', async () => {
-  vi.stubEnv('VITE_API_BASE_URL', 'http://test.local');
-  const all = Array.from({ length: 51 }, (_, index): WrongNoteItem => ({
+function makeNotes(count: number) {
+  return Array.from({ length: count }, (_, index): WrongNoteItem => ({
     canonicalQuestionId: `MOCK-question-${index}`,
     questionRevisionId: `MOCK-revision-${index}`,
     era: 'goryeo',
@@ -191,40 +190,134 @@ it('50개를 넘는 오답은 더 보기로 다음 페이지를 이어 붙인다
     reviewed: false,
     retired: false,
   }));
-  const requested: URL[] = [];
-  vi.stubGlobal('fetch', (input: string) => {
-    const url = new URL(String(input));
-    requested.push(url);
-    const page = Number(url.searchParams.get('page'));
-    const limit = Number(url.searchParams.get('limit'));
-    return Promise.resolve(
-      Response.json({
-        items: all.slice((page - 1) * limit, page * limit),
+}
+
+it.each([false, true])(
+  '복습 후 목록을 동기화하기 전에는 더 보기를 막는다 (첫 갱신 실패 %s)',
+  async (failOnce) => {
+    vi.stubEnv('VITE_API_BASE_URL', 'http://test.local');
+    const notes = makeNotes(51);
+    const pages: number[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.stubGlobal('fetch', async (input: string) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/review')) {
+        notes.splice(49, 1);
+        return Response.json({ reviewed: true });
+      }
+      const page = Number(url.searchParams.get('page'));
+      pages.push(page);
+      if (page === 1 && notes.length === 50) {
+        await gate;
+        if (failOnce && pages.length === 2) {
+          return Response.json(
+            { code: 'FORBIDDEN', message: '갱신 실패', retryable: false },
+            { status: 403 },
+          );
+        }
+      }
+      return Response.json({
+        items: notes.slice((page - 1) * 50, page * 50),
         page,
-        limit,
-        total: all.length,
-      }),
+        limit: 50,
+        total: notes.length,
+      });
+    });
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <WrongNotesScreen />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
-  });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <WrongNotesScreen />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+    try {
+      await screen.findByText('MOCK 오답 문항 49', {}, LOAD);
+      const more = screen.getByRole('button', { name: '더 보기 (50/51)' });
+      await userEvent.click(screen.getAllByRole('button', { name: '해설 보기' })[49]!);
+      await userEvent.click(screen.getByRole('button', { name: '복습 완료로 표시' }));
+      await waitFor(() => expect(pages).toEqual([1, 1]));
+      await userEvent.click(more);
+      expect(pages).toEqual([1, 1]);
+      release();
+      if (failOnce) {
+        await screen.findByText(/이전 목록을 보여드리고 있어요/, {}, LOAD);
+        expect(screen.getByRole('button', { name: '해설 접기' })).toBeTruthy();
+        await userEvent.click(more);
+        expect(pages).toEqual([1, 1]);
+        await userEvent.click(screen.getByRole('button', { name: '새로고침' }));
+      }
+      await screen.findByText('MOCK 오답 문항 50', {}, LOAD);
+      expect(pages).toEqual(failOnce ? [1, 1, 1] : [1, 1]);
+      expect(screen.queryByText('MOCK 오답 문항 49')).toBeNull();
+      expect(screen.queryByRole('button', { name: /더 보기/ })).toBeNull();
+    } finally {
+      release();
+      client.clear();
+    }
+  },
+  20_000,
+);
 
-  await screen.findByText('MOCK 오답 문항 49', {}, LOAD);
-  expect(screen.getByText('51개 문항')).toBeTruthy();
-  expect(screen.queryByText('MOCK 오답 문항 50')).toBeNull();
-  await userEvent.click(screen.getByRole('button', { name: '더 보기 (50/51)' }));
+it.each([false, true])(
+  '50개를 넘는 오답은 더 보기로 다음 페이지를 이어 붙인다 (2페이지 첫 요청 실패 %s)',
+  async (failOnce) => {
+    vi.stubEnv('VITE_API_BASE_URL', 'http://test.local');
+    const all = makeNotes(51);
+    const requested: URL[] = [];
+    vi.stubGlobal('fetch', (input: string) => {
+      const url = new URL(String(input));
+      requested.push(url);
+      const page = Number(url.searchParams.get('page'));
+      const limit = Number(url.searchParams.get('limit'));
+      if (failOnce && requested.length === 2) {
+        return Promise.resolve(
+          Response.json(
+            { code: 'FORBIDDEN', message: '다음 페이지 실패', retryable: false },
+            { status: 403 },
+          ),
+        );
+      }
+      return Promise.resolve(
+        Response.json({
+          items: all.slice((page - 1) * limit, page * limit),
+          page,
+          limit,
+          total: all.length,
+        }),
+      );
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <WrongNotesScreen />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
 
-  await screen.findByText('MOCK 오답 문항 50', {}, LOAD);
-  expect(screen.getAllByRole('button', { name: '해설 보기' })).toHaveLength(51);
-  expect(screen.queryByRole('button', { name: /더 보기/ })).toBeNull();
-  expect(requested.map((url) => url.searchParams.get('page'))).toEqual(['1', '2']);
-  expect(requested.every((url) => url.searchParams.get('limit') === '50')).toBe(true);
-  client.clear();
-  // 카드 51장을 두 번 그려서 기본 5초 제한에 걸릴 수 있다.
-}, 20_000);
+    await screen.findByText('MOCK 오답 문항 49', {}, LOAD);
+    expect(screen.getByText('51개 문항')).toBeTruthy();
+    expect(screen.queryByText('MOCK 오답 문항 50')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: '더 보기 (50/51)' }));
+    if (failOnce) {
+      await screen.findByText('다음 페이지 실패', {}, LOAD);
+      expect(screen.queryByText(/이전 목록을 보여드리고 있어요/)).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: '새로고침' }));
+    }
+
+    await screen.findByText('MOCK 오답 문항 50', {}, LOAD);
+    expect(screen.getAllByRole('button', { name: '해설 보기' })).toHaveLength(51);
+    expect(screen.queryByRole('button', { name: /더 보기/ })).toBeNull();
+    expect(requested.map((url) => url.searchParams.get('page'))).toEqual(
+      failOnce ? ['1', '2', '2'] : ['1', '2'],
+    );
+    expect(requested.every((url) => url.searchParams.get('limit') === '50')).toBe(true);
+    client.clear();
+    // 카드 51장을 두 번 그려서 기본 5초 제한에 걸릴 수 있다.
+  },
+  20_000,
+);
