@@ -10,6 +10,7 @@ import { registerSecurity } from './http/security.ts';
 import { createProxyTrust, parseProxyCidrs, type ProxyTrustConfig } from './http/trust-proxy.ts';
 import type { AppInstance } from './http/types.ts';
 import { HealthLogController } from './observability/health-logs.ts';
+import { registerApiMetrics } from './observability/api-metrics.ts';
 import { logger } from './observability/logger.ts';
 import { registerAdminExamRoutes } from './routes/admin-exams.ts';
 import { registerAdminQuestionRoutes } from './routes/admin-questions.ts';
@@ -86,12 +87,15 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<AppInstan
     }
   });
 
+  const recordFailure = env.API_METRICS_DIR
+    ? registerApiMetrics(app, env.API_METRICS_DIR)
+    : undefined;
   await registerSecurity(app);
 
   // 레이트리밋은 라우트별로 명시해서 건다 (공통 04 §3).
   await app.register(rateLimit, { global: false });
 
-  registerErrorHandler(app);
+  registerErrorHandler(app, recordFailure);
 
   app.addHook('onSend', (request, reply, payload, done) => {
     reply.header('x-request-id', request.id);
