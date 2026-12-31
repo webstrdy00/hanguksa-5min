@@ -279,7 +279,7 @@ function FilterChip({
 
 function WrongNoteCard({ item }: { item: WrongNoteItem }): JSX.Element {
   const [open, setOpen] = useState(false);
-  const markReviewed = useMarkReviewed();
+  const markReviewed = useMarkReviewed(item, () => void trackComplete('review'));
 
   return (
     <li className="note-entry">
@@ -392,17 +392,13 @@ function WrongNoteCard({ item }: { item: WrongNoteItem }): JSX.Element {
             )}
           </div>
 
-          {markReviewed.isError && <ErrorState error={markReviewed.error} />}
+          {markReviewed.error != null && <ErrorState error={markReviewed.error} />}
 
           {!item.reviewed && (
             <div style={{ marginTop: 12 }}>
               <ActionButton
                 variant="secondary"
-                onClick={() =>
-                  markReviewed.mutate(item.canonicalQuestionId, {
-                    onSuccess: () => trackComplete('review'),
-                  })
-                }
+                onClick={markReviewed.mark}
                 pending={markReviewed.isPending}
                 pendingLabel="기록하고 있어요"
               >
