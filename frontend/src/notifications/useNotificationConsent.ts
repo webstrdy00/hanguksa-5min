@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { trackComplete } from '../analytics/events.ts';
+import { ApiError } from '../api/client.ts';
 import {
   fetchConsent,
   requestNotificationAgreement,
@@ -19,6 +20,7 @@ export interface NotificationConsent {
   error: unknown;
   load: () => Promise<void>;
   enable: () => Promise<void>;
+  retry: () => Promise<void>;
 }
 
 /** 알림 동의 조회·요청·저장. 설정과 오늘 결과 화면이 같은 흐름을 쓴다 (AGENTS §9 #23). */
@@ -31,6 +33,7 @@ export function useNotificationConsent(): NotificationConsent {
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
+    setConsent(null);
     setError(null);
     try {
       setConsent(await fetchConsent());
@@ -62,11 +65,15 @@ export function useNotificationConsent(): NotificationConsent {
         trackComplete('notification_agreed');
       }
     } catch (caught) {
+      // 권한 거절은 같은 동의 기록을 다시 보내도 복구되지 않는다.
+      if (caught instanceof ApiError && !caught.retryable) setUnsaved(null);
       setError(caught);
     } finally {
       setPending(false);
     }
   };
 
-  return { consent, loading, pending, unsaved, error, load, enable };
+  // 새로고침은 상태 조회만 한다. 일시 장애에서는 저장에 실패한 결과를 재사용한다.
+  const retry = consent == null || (error instanceof ApiError && !error.retryable) ? load : enable;
+  return { consent, loading, pending, unsaved, error, load, enable, retry };
 }

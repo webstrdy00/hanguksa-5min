@@ -17,7 +17,7 @@ export function ResultNotificationCta(): JSX.Element | null {
 }
 
 function NotificationOptIn(): JSX.Element | null {
-  const { consent, pending, unsaved, error, enable } = useNotificationConsent();
+  const { consent, pending, unsaved, error, enable, retry } = useNotificationConsent();
   // 이 화면에서 방금 동의한 사람에게는 끄는 방법을 알려 준다.
   const [asked, setAsked] = useState(false);
 
@@ -54,7 +54,7 @@ function NotificationOptIn(): JSX.Element | null {
             </p>
           )}
           {error != null ? (
-            <ErrorState error={error} onRetry={onEnable} />
+            <ErrorState error={error} onRetry={() => void retry()} />
           ) : (
             unsaved == null && (
               <ActionButton

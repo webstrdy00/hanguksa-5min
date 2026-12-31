@@ -73,10 +73,13 @@ export async function withNetworkTimeout<T>(
 }
 
 let accessToken: string | null = null;
+// 토큰 갱신은 같은 세션이지만 탈퇴 등으로 토큰을 버린 뒤에는 이전 요청을 재전송하지 않는다.
+let sessionGeneration = 0;
 /** 401 을 만났을 때 토큰을 다시 받아오는 함수. AuthProvider 가 주입한다. */
 let reauthorize: (() => Promise<string | null>) | null = null;
 
 export function setAccessToken(token: string | null): void {
+  if (token == null) sessionGeneration++;
   accessToken = token;
 }
 
@@ -123,6 +126,7 @@ async function parseError(response: Response): Promise<ApiError> {
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const generation = sessionGeneration;
   const { method = 'GET', body, authorized = true, retryOnUnauthorized = true } = options;
 
   const headers: Record<string, string> = {
@@ -161,11 +165,12 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       error.status === 401 &&
       authorized &&
       retryOnUnauthorized &&
+      generation === sessionGeneration &&
       reauthorize != null
     ) {
       // 토큰 갱신은 별도의 제한시간을 갖는 bootstrap 에서 처리한다.
       const renewed = await reauthorize();
-      if (renewed != null) {
+      if (renewed != null && generation === sessionGeneration) {
         return await request<T>(path, { ...options, retryOnUnauthorized: false });
       }
     }

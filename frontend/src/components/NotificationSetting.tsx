@@ -15,7 +15,8 @@ import { ActionButton, ErrorState, StatusTag } from './common.tsx';
  * - 거절도 서버에 기록한다. 불안 자극 문구를 쓰지 않는다.
  */
 export function NotificationSetting(): JSX.Element {
-  const { consent, loading, pending, unsaved, error, load, enable } = useNotificationConsent();
+  const { consent, loading, pending, unsaved, error, load, enable, retry } =
+    useNotificationConsent();
   const available = canRequestAgreement();
 
   if (loading) {
@@ -70,12 +71,11 @@ export function NotificationSetting(): JSX.Element {
             : '동의 결과를 저장하지 못했어요. 다시 시도하면 저장만 진행해요.'}
         </p>
       )}
-      {error != null && (
-        <ErrorState error={error} onRetry={() => void (unsaved == null ? load() : enable())} />
-      )}
+      {error != null && <ErrorState error={error} onRetry={() => void retry()} />}
 
       <p style={noteStyle}>알림은 {NOTIFICATION_OFF_GUIDE}</p>
       {!agreed &&
+        error == null &&
         unsaved == null &&
         (!available ? (
           // 알림을 연 번들에서만 이 화면이 보이므로, 여기는 동의 화면을 지원하지 않는 토스 앱 버전이다.

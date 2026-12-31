@@ -1,6 +1,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { NotificationSetting } from './NotificationSetting.tsx';
 import { ResultNotificationCta } from './ResultNotificationCta.tsx';
 
 const { notification, analytics } = vi.hoisted(() => ({
@@ -163,21 +164,106 @@ it('저장만 실패하면 동의 화면을 다시 띄우지 않고 같은 결�
   expect(notification.requestAgreement).toHaveBeenCalledTimes(1);
 });
 
-it('동의 화면을 열지 못하면 오류를 남기고 다시 시도하면 동의 화면을 연다', async () => {
-  startServer(() => Response.json({ consent: OFF_CONSENT }));
-  notification.requestAgreement.mockImplementationOnce(
-    ({ onError }: { onError: (error: unknown) => void }) => {
-      queueMicrotask(() => onError(new Error('MOCK bridge failure')));
-      return () => undefined;
-    },
-  );
-  render(<ResultNotificationCta />);
-  await userEvent.click(await screen.findByRole('button', optIn));
-  expect(await screen.findByRole('alert')).toBeTruthy();
-  expect(puts).toEqual([]);
+const consentViews = [
+  ['결과', ResultNotificationCta],
+  ['설정', NotificationSetting],
+] as const;
 
-  answerAgreement('newAgreement');
-  await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
-  expect(await screen.findByText('동의했어요')).toBeTruthy();
-  expect(notification.requestAgreement).toHaveBeenCalledTimes(2);
+it.each(consentViews)(
+  '%s 화면에서 동의창을 열지 못하면 직접 다시 시도할 때만 연다',
+  async (_, View) => {
+    startServer(() => Response.json({ consent: OFF_CONSENT }));
+    notification.requestAgreement.mockImplementationOnce(
+      ({ onError }: { onError: (error: unknown) => void }) => {
+        queueMicrotask(() => onError(new Error('MOCK bridge failure')));
+        return () => undefined;
+      },
+    );
+    render(<View />);
+    await userEvent.click(await screen.findByRole('button', optIn));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(notification.requestAgreement).toHaveBeenCalledTimes(1);
+    expect(puts).toEqual([]);
+
+    answerAgreement('newAgreement');
+    await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByText('동의했어요')).toBeTruthy();
+    expect(notification.requestAgreement).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each(consentViews)(
+  '%s 화면에서 403 새로고침은 동의나 저장을 반복하지 않고 서버 상태만 확인한다',
+  async (_, View) => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      calls.push(init.method!);
+      if (init.method === 'PUT') {
+        return Response.json(
+          { code: 'USER_DELETED', message: '접근할 수 없어요.', retryable: false },
+          { status: 403 },
+        );
+      }
+      return Response.json({ consent: calls.length === 1 ? OFF_CONSENT : ON_CONSENT });
+    });
+    answerAgreement('newAgreement');
+    render(<View />);
+    await userEvent.click(await screen.findByRole('button', optIn));
+    const refresh = await screen.findByRole('button', { name: '새로고침' });
+    expect(screen.queryByRole('button', optIn)).toBeNull();
+    expect(screen.queryByText(/다시 시도하면 저장만/)).toBeNull();
+    await userEvent.click(refresh);
+    expect(calls).toEqual(['GET', 'PUT', 'GET']);
+    expect(notification.requestAgreement).toHaveBeenCalledTimes(1);
+    expect(analytics.log).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', optIn)).toBeNull();
+  },
+);
+
+it.each(consentViews)(
+  '%s 화면에서 503 재시도는 토스 동의 없이 같은 결과만 다시 저장한다',
+  async (_, View) => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      if (init.method !== 'PUT') return Response.json({ consent: OFF_CONSENT });
+      bodies.push(JSON.parse(String(init.body)));
+      if (bodies.length === 1) {
+        return Response.json(
+          { code: 'DEPENDENCY_UNAVAILABLE', message: '일시 오류', retryable: true },
+          { status: 503 },
+        );
+      }
+      return Response.json({ consent: ON_CONSENT });
+    });
+    answerAgreement('newAgreement');
+    render(<View />);
+    await userEvent.click(await screen.findByRole('button', optIn));
+    await userEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByText('동의했어요')).toBeTruthy();
+    expect(bodies).toEqual(Array(2).fill({ result: 'newAgreement', channel: 'functional' }));
+    expect(notification.requestAgreement).toHaveBeenCalledTimes(1);
+    expect(analytics.log).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('거절 기록 저장과 새로고침이 모두 403이면 동의창을 다시 열거나 기록하지 않는다', async () => {
+  const calls: string[] = [];
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    calls.push(init.method!);
+    if (calls.length === 1) return Response.json({ consent: OFF_CONSENT });
+    return Response.json(
+      { code: 'FORBIDDEN', message: '권한이 없어요.', retryable: false },
+      { status: 403 },
+    );
+  });
+  answerAgreement('agreementRejected');
+  render(<NotificationSetting />);
+  await userEvent.click(await screen.findByRole('button', optIn));
+  await userEvent.click(await screen.findByRole('button', { name: '새로고침' }));
+  await screen.findByRole('alert');
+  expect(screen.queryByRole('button', optIn)).toBeNull();
+  expect(calls).toEqual(['GET', 'PUT', 'GET']);
+  expect(notification.requestAgreement).toHaveBeenCalledTimes(1);
+  expect(analytics.log).not.toHaveBeenCalled();
 });
