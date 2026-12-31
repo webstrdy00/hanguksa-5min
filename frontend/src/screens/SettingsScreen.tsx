@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { trackScreen } from '../analytics/events.ts';
 import { useCorrections, useExams } from '../api/hooks.ts';
-import { DeleteAccountDialog } from '../components/DeleteAccountDialog.tsx';
+import { DeleteAccountDialog, type DeletionPhase } from '../components/DeleteAccountDialog.tsx';
 import { NotificationSetting } from '../components/NotificationSetting.tsx';
 import {
   ActionButton,
@@ -24,20 +24,16 @@ import { colors, formatDday, formatKstDate } from '../theme.ts';
  * 알림 동의는 9단계, 데이터 삭제는 10단계에서 붙인다.
  * 문서에 없는 메뉴는 만들지 않는다.
  */
-export function SettingsScreen(): JSX.Element {
+export function SettingsScreen({
+  onDeletionChange,
+}: {
+  onDeletionChange?: (phase: DeletionPhase) => void;
+}): JSX.Element {
   const navigate = useNavigate();
   const client = useQueryClient();
   const exams = useExams(true);
   const corrections = useCorrections(true);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const mounted = useRef(false);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   useEffect(() => {
     trackScreen('settings');
@@ -189,18 +185,14 @@ export function SettingsScreen(): JSX.Element {
       {deleteOpen && (
         <DeleteAccountDialog
           onClose={() => setDeleteOpen(false)}
-          onDeleted={() => {
-            // 확인을 누르지 않고 뒤로 가도 삭제한 계정의 목표·기록이 남지 않게 한다.
-            if (mounted.current) client.clear();
-            // 처리 중에 이미 뒤로 갔으면 보고 있는 화면도 새 계정으로 다시 받는다.
-            else void client.resetQueries();
+          onDeletionChange={(phase) => {
+            // resetQueries는 현재 화면의 학습 시작 POST까지 다시 실행한다.
+            if (phase === 'accepted') client.clear();
+            onDeletionChange?.(phase);
           }}
           onDone={() => {
             setDeleteOpen(false);
-            // 삭제한 계정의 목표·기록이 첫 화면에 남지 않게 한다.
-            client.clear();
-            // 세션이 끝나 첫 화면으로 돌아간다. AuthProvider 가 다시 bootstrap 한다.
-            void navigate('/', { replace: true });
+            void navigate('/onboarding', { replace: true });
           }}
         />
       )}

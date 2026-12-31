@@ -390,3 +390,29 @@ it.each([true, false])(
     expect(vi.getTimerCount()).toBe(0);
   },
 );
+
+it.each(['응답 대기', '재인증'] as const)(
+  '%s 중 탈퇴하면 새 계정으로 학습 요청을 재전송하지 않는다',
+  async (stage) => {
+    setAccessToken('MOCK-old');
+    const switchAccount = () => {
+      setAccessToken(null);
+      setAccessToken('MOCK-next');
+    };
+    const fetchMock = vi.fn(async () => {
+      if (stage === '응답 대기') switchAccount();
+      return new Response(null, { status: 401 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const renew = vi.fn(async () => {
+      switchAccount();
+      return 'MOCK-next';
+    });
+    setReauthorizer(renew);
+    await expect(request('/v1/study/today', { method: 'POST' })).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(renew).toHaveBeenCalledTimes(stage === '응답 대기' ? 0 : 1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  },
+);

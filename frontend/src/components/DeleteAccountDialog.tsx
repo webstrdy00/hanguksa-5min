@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ApiError, request, setAccessToken } from '../api/client.ts';
+import { request, setAccessToken } from '../api/client.ts';
 import { NOTIFICATION_OFF_GUIDE, notificationsLaunched } from '../notifications/consent.ts';
 import { colors } from '../theme.ts';
 import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './common.tsx';
@@ -23,16 +23,18 @@ import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './c
 
 const CONFIRM_PHRASE = '삭제';
 
+export type DeletionPhase = 'pending' | 'accepted' | 'failed';
+
 export function DeleteAccountDialog({
   onClose,
   onDone,
-  onDeleted,
+  onDeletionChange,
 }: {
   onClose: () => void;
   /** 삭제가 끝난 뒤 첫 화면으로 보낸다. */
   onDone: () => void;
-  /** 삭제가 접수된 순간 부른다. 뒤로 가기로 이 창이 이미 사라졌어도 부른다. */
-  onDeleted?: () => void;
+  /** 라우트가 바뀌어 창이 사라져도 접수 결과를 전달한다. */
+  onDeletionChange?: (phase: DeletionPhase) => void;
 }): JSX.Element {
   const [confirm, setConfirm] = useState('');
   const [pending, setPending] = useState(false);
@@ -41,6 +43,7 @@ export function DeleteAccountDialog({
   const showNotificationGuide = notificationsLaunched();
 
   const submit = async (): Promise<void> => {
+    onDeletionChange?.('pending');
     setPending(true);
     setError(null);
 
@@ -53,9 +56,10 @@ export function DeleteAccountDialog({
       setJobId(result.jobId);
       // 삭제 요청이 접수되면 이 토큰은 더 이상 쓸 수 없다. 즉시 버린다.
       setAccessToken(null);
-      onDeleted?.();
+      onDeletionChange?.('accepted');
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught : caught);
+      onDeletionChange?.('failed');
+      setError(caught);
     } finally {
       setPending(false);
     }

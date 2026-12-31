@@ -1,5 +1,5 @@
-import { Suspense, lazy } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useExams } from './api/hooks.ts';
 import { useAuth } from './auth/context.ts';
 import {
@@ -10,6 +10,7 @@ import {
   Section,
   UnofficialNotice,
 } from './components/common.tsx';
+import type { DeletionPhase } from './components/DeleteAccountDialog.tsx';
 import { HomeScreen } from './screens/HomeScreen.tsx';
 
 /**
@@ -54,6 +55,27 @@ function ScreenFallback(): JSX.Element {
 
 export default function App(): JSX.Element {
   const auth = useAuth();
+  const location = useLocation();
+  const [deletion, setDeletion] = useState<{
+    key: string | null;
+    phase: DeletionPhase;
+  } | null>(null);
+
+  useEffect(() => {
+    // 뒤로 간 뒤 앞으로 와도 이미 닫힌 설정 창을 복원하지 않는다.
+    if (deletion?.key != null && deletion.key !== location.key) {
+      setDeletion((current) => current && { ...current, key: null });
+    }
+  }, [deletion, location.key]);
+
+  const handleDeletion = (phase: DeletionPhase): void => {
+    setDeletion((current) => {
+      if (phase === 'pending') return { key: location.key, phase };
+      // 설정 창이 열려 있으면 기존 창에서 오류와 재시도를 처리한다.
+      if (phase === 'failed' && current?.key != null) return null;
+      return { key: current?.key ?? null, phase };
+    });
+  };
 
   if (auth.status === 'authenticating' || auth.status === 'idle') {
     return (
@@ -78,11 +100,39 @@ export default function App(): JSX.Element {
     );
   }
 
+  // 토스 뒤로가기는 설정 창을 먼저 닫을 수 있다. 탈퇴 응답 전에는 이전 화면을
+  // 마운트하지 않고, 접수 후에는 이전 화면의 요청을 새 계정으로 실행하지 않는다.
+  if (deletion && (location.key !== deletion.key || location.pathname !== '/settings')) {
+    if (deletion.phase === 'pending') {
+      return (
+        <Screen>
+          <LoadingState label="삭제 요청을 처리하고 있어요" />
+        </Screen>
+      );
+    }
+    if (deletion.phase === 'failed') {
+      return (
+        <Screen>
+          <Section>
+            <p role="alert">
+              삭제 요청이 접수됐는지 확인하지 못했어요. 설정에서 다시 확인해 주세요.
+            </p>
+            <ActionButton onClick={() => setDeletion(null)}>확인</ActionButton>
+          </Section>
+        </Screen>
+      );
+    }
+    if (location.pathname !== '/onboarding') return <Navigate to="/onboarding" replace />;
+  }
+
   return (
     <Suspense fallback={<ScreenFallback />}>
       <Routes>
         <Route path="/" element={<EntryRoute />} />
-        <Route path="/onboarding" element={<OnboardingScreen />} />
+        <Route
+          path="/onboarding"
+          element={<OnboardingScreen onGoalSaved={() => setDeletion(null)} />}
+        />
         {/* 오늘 학습과 추가 연습은 같은 화면을 쓴다. key 로 나눠야 앞 화면의 점수·풀이 상태가 남지 않는다. */}
         <Route path="/study" element={<StudyScreen key="daily" />} />
         <Route path="/result" element={<ResultScreen key="daily" />} />
@@ -90,7 +140,7 @@ export default function App(): JSX.Element {
         <Route path="/practice/result" element={<ResultScreen key="practice" kind="practice" />} />
         <Route path="/wrong-notes" element={<WrongNotesScreen />} />
         <Route path="/progress" element={<ProgressScreen />} />
-        <Route path="/settings" element={<SettingsScreen />} />
+        <Route path="/settings" element={<SettingsScreen onDeletionChange={handleDeletion} />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>

@@ -36,7 +36,7 @@ const GRADES = [
 /** 회차 선택의 "나중에 고를게요". 회차 id(UUID)와 겹치지 않는다. */
 const LATER = 'later';
 
-export function OnboardingScreen(): JSX.Element {
+export function OnboardingScreen({ onGoalSaved }: { onGoalSaved?: () => void }): JSX.Element {
   const navigate = useNavigate();
   const exams = useExams(true);
   const updateGoal = useUpdateGoal();
@@ -69,7 +69,12 @@ export function OnboardingScreen(): JSX.Element {
 
     updateGoal.mutate(
       { targetGrade: chosenGrade, targetExamId: chosenExam === LATER ? null : chosenExam },
-      { onSuccess: () => void navigate('/', { replace: true }) },
+      {
+        onSuccess: () => {
+          onGoalSaved?.();
+          void navigate('/', { replace: true });
+        },
+      },
     );
   };
 

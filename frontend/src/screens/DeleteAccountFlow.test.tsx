@@ -31,6 +31,7 @@ vi.mock('../auth/identity.ts', () => ({
 let requests: string[];
 /** 탈퇴 응답을 붙잡아 두고 싶을 때만 넣는다. */
 let deletionGate: Promise<void> | null;
+let refuseDeletion: boolean;
 let client: QueryClient;
 
 function startServer(): void {
@@ -57,9 +58,28 @@ function startServer(): void {
 
     if (method === 'DELETE') {
       if (deletionGate != null) await deletionGate;
+      if (refuseDeletion) return new Response(null, { status: 503 });
       account += 1;
       targetGrade = null;
       return Response.json({ jobId: 'MOCK-job' }, { status: 202 });
+    }
+    if (path === '/v1/profile/goal' && method === 'PATCH') {
+      targetGrade = JSON.parse(String(init?.body)).targetGrade;
+      return Response.json({ goal: { targetGrade, exam: null, needsReselection: false } });
+    }
+    if (path === '/v1/study/today') {
+      return Response.json({
+        session: { id: `MOCK-session-${account}`, completedAt: null },
+        items: [
+          {
+            slotIndex: 0,
+            prompt: `MOCK 계정 ${account}의 문제`,
+            choices: ['가', '나', '다', '라', '마'],
+            voided: false,
+            answered: false,
+          },
+        ],
+      });
     }
     if (path === '/v1/exams') {
       return Response.json({
@@ -165,6 +185,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-26T04:00:00Z') });
   requests = [];
   deletionGate = null;
+  refuseDeletion = false;
   startServer();
 });
 
@@ -211,7 +232,48 @@ it('탈퇴를 처리하는 동안 뒤로 가도 끝나면 온보딩으로 간다
   await goFromHomeToSettings();
   await submitDeletion();
   await goBack();
-  await screen.findByRole('button', { name: '오늘 5문제 풀기' });
+  expect(await screen.findByText('삭제 요청을 처리하고 있어요')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '오늘 5문제 풀기' })).toBeNull();
   finish();
   await expectOnboarding();
+  expect(requests.filter((r) => r.startsWith('POST /v1/study/today'))).toEqual([]);
+}, 40_000);
+
+it('탈퇴 전에 보던 결과로 다시 뒤로 가도 새 목표를 저장하기 전에는 학습을 시작하지 않는다', async () => {
+  window.history.pushState({}, '', '/result');
+  await goFromHomeToSettings();
+  await submitDeletion();
+  await screen.findByText('삭제 요청을 접수했어요');
+  await goBack();
+  await expectOnboarding();
+  await goBack();
+  await expectOnboarding();
+  expect(requests.filter((r) => r.startsWith('POST /v1/study/today'))).toEqual([]);
+
+  await userEvent.click(screen.getByRole('radio', { name: /심화 3급/ }));
+  await userEvent.click(screen.getByRole('button', { name: '바로 시작하기' }));
+  await userEvent.click(await screen.findByRole('button', { name: '오늘 5문제 풀기' }));
+  expect(await screen.findByText('MOCK 계정 2의 문제')).toBeTruthy();
+  expect(requests.filter((r) => r.startsWith('POST /v1/study/today'))).toEqual([
+    'POST /v1/study/today',
+  ]);
+}, 40_000);
+
+it('뒤로 간 뒤 삭제가 거절되면 이전 계정과 목표를 유지하고 잠금을 푼다', async () => {
+  let finish = (): void => undefined;
+  deletionGate = new Promise((resolve) => {
+    finish = resolve;
+  });
+  refuseDeletion = true;
+  await goFromHomeToSettings();
+  await submitDeletion();
+  await goBack();
+  await screen.findByText('삭제 요청을 처리하고 있어요');
+  finish();
+  expect((await screen.findByRole('alert')).textContent).toContain('삭제 요청');
+  await userEvent.click(screen.getByRole('button', { name: '확인' }));
+  await screen.findByRole('button', { name: '오늘 5문제 풀기' });
+  expect(requests.filter((r) => r === 'POST /v1/auth/bootstrap')).toHaveLength(1);
+  expect(requests.filter((r) => r === 'DELETE /v1/account')).toHaveLength(1);
+  expect(document.body.textContent).toContain('목표 심화 2급');
 }, 40_000);
