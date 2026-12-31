@@ -8,11 +8,16 @@ import { queryKeys } from '../api/hooks.ts';
 import type { CompleteResponse, SessionResponse } from '../api/types.ts';
 import { ResultScreen } from './ResultScreen.tsx';
 
-const { analytics, share } = vi.hoisted(() => ({
+const { analytics, share, notification } = vi.hoisted(() => ({
   analytics: { log: vi.fn(), screen: vi.fn(), click: vi.fn() },
   share: { createLink: vi.fn(), sendMessage: vi.fn() },
+  notification: { requestAgreement: Object.assign(vi.fn(), { isSupported: () => true }) },
 }));
-vi.mock('@apps-in-toss/web-framework', () => ({ Analytics: analytics, Share: share }));
+vi.mock('@apps-in-toss/web-framework', () => ({
+  Analytics: analytics,
+  Share: share,
+  Notification: notification,
+}));
 
 function makeSession(completed = false): SessionResponse {
   return {
@@ -83,6 +88,8 @@ function WrongNotesProbe(): JSX.Element {
 
 beforeEach(() => {
   vi.stubEnv('VITE_API_BASE_URL', 'http://test.local');
+  // 로컬 .env 에 기대지 않는다. 알림 단추를 볼 테스트만 코드를 넣는다.
+  vi.stubEnv('VITE_NOTIFICATION_TEMPLATE_CODE', '');
   analytics.log.mockReset().mockResolvedValue(undefined);
   analytics.screen.mockReset().mockResolvedValue(undefined);
   analytics.click.mockReset().mockResolvedValue(undefined);
@@ -583,4 +590,85 @@ it('공유 창을 열 수 없어도 결과 화면을 유지하고 짧게 안내�
   expect(await screen.findByText(/지금은 공유 창을 열 수 없어요/)).toBeTruthy();
   expect(screen.getByText('오늘의 결과')).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+const consentResponse = (functionalAgreed: boolean): Response =>
+  Response.json({
+    consent: {
+      functionalAgreed,
+      functionalAgreedAt: functionalAgreed ? '2026-09-06T10:00:00Z' : null,
+      marketingAgreed: false,
+      marketingAgreedAt: null,
+      pushTargetStatus: functionalAgreed ? 'active' : 'unknown',
+    },
+  });
+
+it('오늘 5문제를 마친 결과에 알림 받기를 두고, 완료하기 전에는 보여 주지 않는다', async () => {
+  vi.stubEnv('VITE_NOTIFICATION_TEMPLATE_CODE', 'hanguksa5min-MOCK-daily');
+  const state = makeSession();
+  let deliver!: (response: Response) => void;
+  vi.stubGlobal('fetch', (input: string) => {
+    if (String(input).includes('/notifications/consent')) {
+      return Promise.resolve(consentResponse(false));
+    }
+    if (!String(input).includes('/complete')) return Promise.resolve(Response.json(state));
+    return new Promise<Response>((resolve) => {
+      deliver = resolve;
+    });
+  });
+  renderScreen();
+  expect(await screen.findByText('오늘 학습을 마무리하고 있어요')).toBeTruthy();
+  await waitFor(() => expect(deliver).toBeTypeOf('function'));
+  expect(screen.queryByRole('button', { name: '알림 받기' })).toBeNull();
+
+  await act(async () => {
+    state.session = makeSession(true).session;
+    deliver(Response.json(makeComplete()));
+  });
+  expect(await screen.findByRole('button', { name: '알림 받기' })).toBeTruthy();
+});
+
+it('추가 연습 결과에는 알림 받기를 두지 않고 동의 상태도 묻지 않는다', async () => {
+  vi.stubEnv('VITE_NOTIFICATION_TEMPLATE_CODE', 'hanguksa5min-MOCK-daily');
+  const current = makeSession(true);
+  current.session.practiceRound = 1;
+  const calls: string[] = [];
+  vi.stubGlobal('fetch', (input: string) => {
+    calls.push(String(input));
+    if (String(input).includes('/notifications/consent')) {
+      return Promise.resolve(consentResponse(false));
+    }
+    return Promise.resolve(
+      Response.json({
+        enabled: true,
+        studyDate: '2026-09-06',
+        dailyCompleted: true,
+        maxRounds: 2,
+        startedRounds: 1,
+        completedRounds: 1,
+        current,
+        daily: {
+          started: true,
+          carriedOver: false,
+          completed: true,
+          answeredCount: 5,
+          validCount: 5,
+          yesterdayClosed: false,
+        },
+      }),
+    );
+  });
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter>
+        <ResultScreen kind="practice" />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('추가 연습 1회 결과')).toBeTruthy();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByRole('button', { name: '알림 받기' })).toBeNull();
+  expect(calls.filter((url) => url.includes('/notifications/consent'))).toEqual([]);
 });

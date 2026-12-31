@@ -1,14 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { trackComplete } from '../analytics/events.ts';
-import {
-  canRequestAgreement,
-  fetchConsent,
-  NOTIFICATION_OFF_GUIDE,
-  requestNotificationAgreement,
-  saveConsent,
-  type ConsentResult,
-  type ConsentState,
-} from '../notifications/consent.ts';
+import { canRequestAgreement, NOTIFICATION_OFF_GUIDE } from '../notifications/consent.ts';
+import { useNotificationConsent } from '../notifications/useNotificationConsent.ts';
 import { colors } from '../theme.ts';
 import { ActionButton, ErrorState, StatusTag } from './common.tsx';
 
@@ -24,52 +15,8 @@ import { ActionButton, ErrorState, StatusTag } from './common.tsx';
  * - 거절도 서버에 기록한다. 불안 자극 문구를 쓰지 않는다.
  */
 export function NotificationSetting(): JSX.Element {
-  const [consent, setConsent] = useState<ConsentState | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [pending, setPending] = useState(false);
-  const [unsaved, setUnsaved] = useState<ConsentResult | null>(null);
-  const [error, setError] = useState<unknown>(null);
-
+  const { consent, loading, pending, unsaved, error, load, enable } = useNotificationConsent();
   const available = canRequestAgreement();
-
-  const load = useCallback(async (): Promise<void> => {
-    setLoading(true);
-    setError(null);
-    try {
-      setConsent(await fetchConsent());
-    } catch (caught) {
-      setError(caught);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const enable = async (): Promise<void> => {
-    setPending(true);
-    setError(null);
-
-    try {
-      // 토스 동의와 서버 기록은 별개다. 저장만 실패하면 같은 결과로 PUT만 재시도한다.
-      const result = unsaved ?? (await requestNotificationAgreement());
-      setUnsaved(result);
-      const saved = await saveConsent(result);
-      setUnsaved(null);
-      setConsent(saved);
-
-      if (result !== 'agreementRejected') {
-        // 08 §6 보조 전환 지표
-        trackComplete('notification_agreed');
-      }
-    } catch (caught) {
-      setError(caught);
-    } finally {
-      setPending(false);
-    }
-  };
 
   if (loading) {
     return (

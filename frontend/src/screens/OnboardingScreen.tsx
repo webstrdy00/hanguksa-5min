@@ -22,7 +22,7 @@ import { colors, formatDday } from '../theme.ts';
  * 온보딩 (02 UX §3).
  *
  * 선택은 3단계 이내로 끝낸다: 목표 급수 → 시험 회차 → 바로 시작.
- * 시험 회차는 "나중에 고를게요"를 골라 D-day 없이 먼저 시작할 수 있다 (§9 #20).
+ * 첫 목표는 "나중에 고를게요"를 미리 골라 두어 급수만 고르면 D-day 없이 시작한다 (§9 #20).
  * 사전 실력 테스트는 V1 에서 생략한다.
  * 로그인/회원가입 화면은 없다. 식별은 bootstrap 이 이미 끝냈다.
  */
@@ -30,7 +30,7 @@ import { colors, formatDday } from '../theme.ts';
 const GRADES = [
   { value: 1, label: '1급', description: '가장 높은 등급을 목표로 해요' },
   { value: 2, label: '2급', description: '무난하게 준비하고 있어요' },
-  { value: 3, label: '3급', description: '9급 공채 한국사 대체 기준이에요' },
+  { value: 3, label: '3급', description: '국가직·지방직 9급 한국사 대체 기준이에요' },
 ] as const;
 
 /** 회차 선택의 "나중에 고를게요". 회차 id(UUID)와 겹치지 않는다. */
@@ -57,8 +57,8 @@ export function OnboardingScreen(): JSX.Element {
   const currentExamChoice =
     goal?.exam != null && goal.exam.selectable && !goal.needsReselection
       ? goal.exam.id
-      : // 고를 회차가 없으면 남은 선택지는 나중에 고르기뿐이다.
-        examDeferred || (exams.data != null && selectable.length === 0)
+      : // 첫 목표이거나 고를 회차가 없으면 나중에 고르기를 미리 골라 둔다. 만료 뒤에는 직접 고르게 한다.
+        examDeferred || (exams.data != null && (!hasGoal || selectable.length === 0))
         ? LATER
         : null;
   const chosenGrade = grade ?? goal?.targetGrade ?? null;

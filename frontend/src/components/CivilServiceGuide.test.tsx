@@ -25,7 +25,10 @@ it('9급 공채 한국사 대체 기준과 인정 기준일 확인을 날짜 없
 
   expect(screen.getByRole('heading', { name: '9급 공채를 준비하고 있다면' })).toBeTruthy();
   const text = screen.getByText(/한능검 3급 이상으로 대체돼요/).textContent ?? '';
-  expect(text).toMatch(/필기시험 전날까지 발표된 성적만 인정/);
+  // 군무원 9급은 기준이 달라 국가직·지방직이라고 범위를 밝힌다.
+  expect(text).toMatch(/국가직·지방직 9급 공채 한국사/);
+  expect(text).toMatch(/필기시험 전날까지 등급이 발표된 시험이 인정돼요/);
+  expect(text).toMatch(/필기일은 시험마다 다르니 응시할 시험 공고를 확인/);
   // 기준일은 시험마다 공고로 정해진다. 번들에 날짜를 넣지 않는다 (09 §3).
   expect(text).not.toMatch(/\d+\s*[/월.]\s*\d+/);
   // 합격 보장·불안 자극 표현을 쓰지 않는다 (AGENTS §1).
