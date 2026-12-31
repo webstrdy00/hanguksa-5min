@@ -187,7 +187,7 @@ export function SettingsScreen({
           onClose={() => setDeleteOpen(false)}
           onDeletionChange={(phase) => {
             // resetQueries는 현재 화면의 학습 시작 POST까지 다시 실행한다.
-            if (phase === 'accepted') client.clear();
+            if (phase === 'accepted' || phase === 'uncertain') client.clear();
             onDeletionChange?.(phase);
           }}
           onDone={() => {

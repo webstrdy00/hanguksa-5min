@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import { request, setAccessToken } from '../api/client.ts';
+import {
+  ApiError,
+  invalidateSessionRequests,
+  request,
+  ResponseFormatError,
+  setAccessToken,
+} from '../api/client.ts';
 import { NOTIFICATION_OFF_GUIDE, notificationsLaunched } from '../notifications/consent.ts';
 import { colors } from '../theme.ts';
 import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './common.tsx';
@@ -23,7 +29,7 @@ import { ActionButton, BottomSheetDialog, ErrorState, MIN_TOUCH_SIZE } from './c
 
 const CONFIRM_PHRASE = '삭제';
 
-export type DeletionPhase = 'pending' | 'accepted' | 'failed';
+export type DeletionPhase = 'pending' | 'accepted' | 'failed' | 'uncertain';
 
 export function DeleteAccountDialog({
   onClose,
@@ -43,6 +49,8 @@ export function DeleteAccountDialog({
   const showNotificationGuide = notificationsLaunched();
 
   const submit = async (): Promise<void> => {
+    // 응답을 기다리는 사이 먼저 도착한 이전 요청의 401도 재전송하지 않는다.
+    invalidateSessionRequests();
     onDeletionChange?.('pending');
     setPending(true);
     setError(null);
@@ -53,12 +61,21 @@ export function DeleteAccountDialog({
         body: { confirm: CONFIRM_PHRASE },
       });
 
+      if (typeof result?.jobId !== 'string' || !result.jobId.trim())
+        throw new ResponseFormatError();
       setJobId(result.jobId);
       // 삭제 요청이 접수되면 이 토큰은 더 이상 쓸 수 없다. 즉시 버린다.
       setAccessToken(null);
       onDeletionChange?.('accepted');
     } catch (caught) {
-      onDeletionChange?.('failed');
+      // 명백한 거절만 기존 창에서 재시도한다. 응답이 끊기거나 서버에서
+      // 일부만 처리된 경우에는 이전 계정 요청을 멈추고 조회로 확인한다.
+      const rejected =
+        caught instanceof ApiError &&
+        [400, 401, 403, 422, 429].includes(caught.status) &&
+        caught.code !== 'USER_DELETED';
+      if (!rejected) invalidateSessionRequests();
+      onDeletionChange?.(rejected ? 'failed' : 'uncertain');
       setError(caught);
     } finally {
       setPending(false);

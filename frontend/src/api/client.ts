@@ -78,9 +78,35 @@ let sessionGeneration = 0;
 /** 401 을 만났을 때 토큰을 다시 받아오는 함수. AuthProvider 가 주입한다. */
 let reauthorize: (() => Promise<string | null>) | null = null;
 
+export function getSessionGeneration(): number {
+  return sessionGeneration;
+}
+
+/** 탈퇴 결과를 확인할 때는 기존 토큰으로 조회하되 이전 요청은 재전송하지 않는다. */
+export function invalidateSessionRequests(): void {
+  sessionGeneration++;
+}
+
+// 탈퇴 확인 조회가 서버의 실제 처리보다 앞섰을 수 있다. 이 경우에만
+// 다음 토큰으로 넘어갈 때 기존 요청을 멈추고 계정을 다시 확인한다.
+let recheckOnRenewal: (() => void) | null = null;
+
+export function checkOnNextRenewal(check: () => void): () => void {
+  recheckOnRenewal = check;
+  return () => {
+    if (recheckOnRenewal === check) recheckOnRenewal = null;
+  };
+}
+
 export function setAccessToken(token: string | null): void {
-  if (token == null) sessionGeneration++;
+  if (token == null) invalidateSessionRequests();
   accessToken = token;
+  if (token != null && recheckOnRenewal) {
+    const check = recheckOnRenewal;
+    recheckOnRenewal = null;
+    invalidateSessionRequests();
+    check();
+  }
 }
 
 export function setReauthorizer(handler: (() => Promise<string | null>) | null): void {
