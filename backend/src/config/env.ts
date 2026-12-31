@@ -30,6 +30,8 @@ const envSchema = z.object({
   HOST: z.string().min(1).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  // 전용 영속 경로가 설정된 서버에서만 응답 집계를 보관한다.
+  API_METRICS_DIR: z.string().optional(),
   DATABASE_URL: z.string().min(1),
   /** 운영 DB와 별도 프로젝트의 삭제 원장. 비밀 연결 문자열은 로그 금지. */
   DELETION_JOURNAL_DATABASE_URL: z.string().url().optional(),

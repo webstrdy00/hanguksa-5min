@@ -1,7 +1,7 @@
 import { DrizzleQueryError } from 'drizzle-orm';
 import postgres from 'postgres';
 import { ZodError } from 'zod';
-import { AppError, toErrorEnvelope } from './errors.ts';
+import { AppError, type ErrorCode, toErrorEnvelope } from './errors.ts';
 import type { AppInstance } from './types.ts';
 
 const POSTGRES_QUOTA_MESSAGE =
@@ -25,14 +25,19 @@ const MAX_CAUSE_DEPTH = 16;
  * 모든 오류 응답을 공통 envelope 로 통일한다 (공통 05 §2).
  * 내부 예외 메시지/스택/쿼리는 응답과 로그에 싣지 않는다 (공통 06 §1).
  */
-export function registerErrorHandler(app: AppInstance): void {
+export function registerErrorHandler(
+  app: AppInstance,
+  recordFailure?: (reply: object, code: ErrorCode) => void,
+): void {
   app.setNotFoundHandler((request, reply) => {
     const error = new AppError('NOT_FOUND');
+    recordFailure?.(reply, error.code);
     void reply.status(error.status).send(toErrorEnvelope(error, request.id));
   });
 
   app.setErrorHandler((error, request, reply) => {
     const appError = normalize(error);
+    recordFailure?.(reply, appError.code);
     const logFields = {
       category: appError.status >= 500 ? 'server_error' : 'client_error',
       code: appError.code,

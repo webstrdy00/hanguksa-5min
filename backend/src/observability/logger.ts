@@ -1,5 +1,6 @@
 import { pino, type Logger, type LoggerOptions } from 'pino';
 import { env } from '../config/env.ts';
+import { operationalHooks } from './operational-events.ts';
 
 /**
  * 로깅 계약.
@@ -45,6 +46,7 @@ const REDACTED_PATHS = [
 ];
 
 const baseOptions: LoggerOptions = {
+  ...(env.API_METRICS_DIR ? { hooks: operationalHooks } : {}),
   level: env.LOG_LEVEL,
   redact: {
     paths: REDACTED_PATHS,
