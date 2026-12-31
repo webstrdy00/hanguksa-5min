@@ -17,6 +17,7 @@ import type {
   ProgressResponse,
   ReportReason,
   SessionResponse,
+  WrongNoteItem,
   WrongNotesResponse,
 } from './types.ts';
 
@@ -286,17 +287,74 @@ export function useWrongNotes(
   });
 }
 
-export function useMarkReviewed(): UseMutationResult<unknown, unknown, string> {
-  const client = useQueryClient();
+type ReviewResult = Pick<WrongNoteItem, 'reviewed' | 'lastReviewedAt'>;
 
-  return useMutation({
-    mutationFn: (canonicalQuestionId: string) =>
-      request(`/v1/wrong-notes/${canonicalQuestionId}/review`, { method: 'POST' }),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: queryKeys.allWrongNotes });
+/** 해설과 페이지 경계를 유지하며 같은 풀이에 해당하는 카드만 갱신한다. */
+function applyReview(
+  data: InfiniteData<WrongNotesResponse, number> | undefined,
+  canonicalQuestionId: string,
+  lastSeenAt: string,
+  saved: ReviewResult,
+) {
+  if (!data) return;
+  let changed = false;
+  const pages = data.pages.map((page) => {
+    const index = page.items.findIndex(
+      (item) => item.canonicalQuestionId === canonicalQuestionId && item.lastSeenAt === lastSeenAt,
+    );
+    if (index === -1) return page;
+    changed = true;
+    const items = [...page.items];
+    items[index] = { ...items[index]!, reviewed: true, lastReviewedAt: saved.lastReviewedAt };
+    return { ...page, items };
+  });
+  return changed ? { ...data, pages } : undefined;
+}
+
+export function useMarkReviewed(
+  { canonicalQuestionId, lastSeenAt }: WrongNoteItem,
+  onReviewed: () => void,
+) {
+  const client = useQueryClient();
+  const mutationKey = ['mark-reviewed', canonicalQuestionId, lastSeenAt] as const;
+
+  const mutation = useMutation({
+    mutationKey,
+    mutationFn: async () => {
+      const saved = await request<ReviewResult>(`/v1/wrong-notes/${canonicalQuestionId}/review`, {
+        method: 'POST',
+      });
+      return saved.reviewed ? saved : null;
+    },
+    onSuccess: async (saved) => {
+      const filters = { queryKey: queryKeys.allWrongNotes };
+      if (saved != null) {
+        // 카드를 닫거나 다른 필터로 이동해도 저장 성공에 한 번만 연결한다.
+        onReviewed();
+        // 저장 전 시작된 조회가 비활성 필터의 완료 표시까지 덮지 않게 한다.
+        await client.cancelQueries(filters);
+        client.setQueriesData<InfiniteData<WrongNotesResponse, number>>(filters, (data) =>
+          applyReview(data, canonicalQuestionId, lastSeenAt, saved),
+        );
+      }
+      void client.invalidateQueries(filters);
     },
     retry: false,
   });
+
+  return {
+    isPending: mutation.isPending,
+    error: mutation.error,
+    mark: () => {
+      // 연타와 필터 전환 직후에는 버튼보다 저장 상태가 먼저 바뀐다.
+      const existing = client.getMutationCache().find({
+        mutationKey,
+        predicate: ({ state }) =>
+          state.status === 'pending' || (state.status === 'success' && state.data != null),
+      });
+      if (!existing) mutation.mutate();
+    },
+  };
 }
 
 export function useProgress(enabled: boolean): UseQueryResult<ProgressResponse, unknown> {

@@ -1,16 +1,20 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { WrongNoteItem } from '../api/types.ts';
 import { WrongNotesScreen } from './WrongNotesScreen.tsx';
 
+const analytics = vi.hoisted(() => ({ screen: vi.fn(), log: vi.fn() }));
+vi.mock('@apps-in-toss/web-framework', () => ({ Analytics: analytics }));
+
 // 첫 렌더는 화면 모듈을 처음 불러와 느리다. 부하가 있는 전체 실행에서 기본 1초로는 모자란다.
 const LOAD = { timeout: 5_000 };
 
 afterEach(() => {
   cleanup();
+  vi.clearAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -192,6 +196,232 @@ function makeNotes(count: number) {
   }));
 }
 
+function reviewError(status: number) {
+  return Response.json(
+    { code: 'REVIEW_ERROR', message: '테스트 요청 실패', retryable: status === 503 },
+    { status },
+  );
+}
+
+function renderReview(
+  list: () => Response | Promise<Response>,
+  save: () => Response | Promise<Response>,
+) {
+  const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+  const post = vi.fn(save);
+  const get = vi.fn(list);
+  vi.stubGlobal('fetch', async (_input: string, init: RequestInit) =>
+    init.method === 'POST' ? post() : get(),
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <WrongNotesScreen />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const counts = () => ({
+    posts: post.mock.calls.length,
+    events: analytics.log.mock.calls.filter(([event]) => event.log_name === 'complete_review')
+      .length,
+  });
+  return { client, get, counts };
+}
+
+function notePage(items: WrongNoteItem[]) {
+  return Response.json({ items, total: items.length, page: 1, limit: 50 });
+}
+
+const reviewButton = () => screen.queryByRole('button', { name: '복습 완료로 표시' });
+const savedReview = (lastReviewedAt = '2026-09-06T00:05:00Z') =>
+  Response.json({ reviewed: true, lastReviewedAt });
+
+it.each([403, 503])(
+  '복습 저장 후 목록 갱신 실패(%i)에도 해설과 완료 표시를 유지하고 목록만 재시도한다',
+  async (status) => {
+    let saved = false;
+    let recovered = false;
+    const { client, get, counts } = renderReview(
+      () => (!saved ? notePage(makeNotes(1)) : recovered ? notePage([]) : reviewError(status)),
+      () => {
+        saved = true;
+        return savedReview();
+      },
+    );
+    try {
+      await userEvent.click(await screen.findByRole('button', { name: '해설 보기' }, LOAD));
+      await userEvent.click(reviewButton()!);
+      await screen.findByText(/이전 목록을 보여드리고 있어요/, {}, LOAD);
+      expect(get).toHaveBeenCalledTimes(status === 403 ? 2 : 4);
+      expect(screen.getByText('MOCK 해설')).toBeTruthy();
+      // 이전 목록의 같은 버튼을 다시 누르더라도 저장과 이벤트가 늘지 않아야 한다.
+      const again = reviewButton();
+      if (again) await userEvent.click(again);
+      await waitFor(() => expect(client.isMutating()).toBe(0));
+      expect(counts()).toEqual({ posts: 1, events: 1 });
+      expect(reviewButton()).toBeNull();
+      expect(screen.getByText('복습완료', { selector: 'span' })).toBeTruthy();
+      recovered = true;
+      await userEvent.click(screen.getByRole('button', { name: /다시 시도|새로고침/ }));
+      await screen.findByText('미복습 오답이 없어요', {}, LOAD);
+      expect(counts()).toEqual({ posts: 1, events: 1 });
+    } finally {
+      client.clear();
+    }
+  },
+  15_000,
+);
+
+it.each([403, 503])(
+  '복습 저장 실패(%i) 시 자동 재전송 없이 다시 누를 수 있다',
+  async (status) => {
+    let failed = true;
+    let saved = false;
+    const { client, counts } = renderReview(
+      () => notePage(saved ? [] : makeNotes(1)),
+      () => {
+        if (failed) return reviewError(status);
+        saved = true;
+        return savedReview();
+      },
+    );
+    try {
+      await userEvent.click(await screen.findByRole('button', { name: '해설 보기' }, LOAD));
+      await userEvent.click(reviewButton()!);
+      await screen.findByRole('alert', {}, LOAD);
+      expect(counts()).toEqual({ posts: 1, events: 0 });
+      expect(screen.getByText('MOCK 해설')).toBeTruthy();
+      failed = false;
+      await userEvent.click(reviewButton()!);
+      await screen.findByText('미복습 오답이 없어요', {}, LOAD);
+      expect(counts()).toEqual({ posts: 2, events: 1 });
+    } finally {
+      client.clear();
+    }
+  },
+  15_000,
+);
+
+it('렌더 전 연타와 저장 후 목록 응답을 기다리는 동안에도 한 번만 복습한다', async () => {
+  let finish!: () => void;
+  let refresh!: () => void;
+  const saving = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const listing = new Promise<void>((resolve) => {
+    refresh = resolve;
+  });
+  let saved = false;
+  const { client, counts, get } = renderReview(
+    async () => {
+      if (!saved) return notePage(makeNotes(1));
+      await listing;
+      return notePage([]);
+    },
+    async () => {
+      await saving;
+      saved = true;
+      return savedReview();
+    },
+  );
+  try {
+    await userEvent.click(await screen.findByRole('button', { name: '해설 보기' }, LOAD));
+    const button = reviewButton()!;
+    act(() => {
+      button.click();
+      button.click();
+      button.click();
+    });
+    await waitFor(() => expect(counts().posts).toBeGreaterThan(0));
+    const pending = counts();
+    finish();
+    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(1));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    const again = reviewButton();
+    if (again) await userEvent.click(again);
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect({ pending, after: counts() }).toEqual({
+      pending: { posts: 1, events: 0 },
+      after: { posts: 1, events: 1 },
+    });
+    expect(screen.getByText('MOCK 해설')).toBeTruthy();
+    refresh();
+    await screen.findByText('미복습 오답이 없어요', {}, LOAD);
+  } finally {
+    finish();
+    refresh();
+    client.clear();
+  }
+}, 15_000);
+
+it('저장 중 필터를 옮겨도 완료 응답 직후와 이전 목록에서 중복 기록하지 않는다', async () => {
+  let finish!: () => void;
+  const saving = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let saved = false;
+  const { client, counts } = renderReview(
+    () => (saved ? reviewError(403) : notePage(makeNotes(1))),
+    async () => {
+      await saving;
+      saved = true;
+      return savedReview();
+    },
+  );
+  try {
+    await userEvent.click(await screen.findByRole('button', { name: '해설 보기' }, LOAD));
+    await userEvent.click(reviewButton()!);
+    await userEvent.click(screen.getByRole('button', { name: '전체' }));
+    await userEvent.click(await screen.findByRole('button', { name: '해설 보기' }, LOAD));
+    const other = reviewButton();
+    if (other) await userEvent.click(other);
+    expect(counts()).toEqual({ posts: 1, events: 0 });
+    // 저장은 끝났지만 새 필터의 카드가 아직 다시 그려지지 않은 순간을 재현한다.
+    const unsubscribe = client.getMutationCache().subscribe((event) => {
+      if (event.type === 'updated' && event.action.type === 'success') {
+        unsubscribe();
+        other?.click();
+      }
+    });
+    finish();
+    await screen.findByText(/이전 목록을 보여드리고 있어요/, {}, LOAD);
+    expect(counts()).toEqual({ posts: 1, events: 1 });
+    expect(reviewButton()).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: '미복습' }));
+    await screen.findByText(/이전 목록을 보여드리고 있어요/, {}, LOAD);
+    // 캐시에서 같은 문항으로 돌아오면 해설이 열린 채로 유지된다.
+    expect(screen.getByText('MOCK 해설')).toBeTruthy();
+    expect(reviewButton()).toBeNull();
+  } finally {
+    finish();
+    client.clear();
+  }
+}, 15_000);
+
+it('같은 문항을 나중에 다시 틀리면 별도 복습으로 기록한다', async () => {
+  const notes = makeNotes(1);
+  let saves = 0;
+  const { client, counts } = renderReview(
+    () => notePage(saves === 2 ? [] : notes),
+    () => {
+      saves++;
+      if (saves === 2) return savedReview('2026-09-07T01:05:00Z');
+      notes[0] = { ...notes[0]!, lastSeenAt: '2026-09-07T01:00:00Z', prompt: '다시 틀린 문항' };
+      return savedReview();
+    },
+  );
+  try {
+    await userEvent.click(await screen.findByRole('button', { name: '해설 보기' }, LOAD));
+    await userEvent.click(reviewButton()!);
+    await screen.findByText('다시 틀린 문항', {}, LOAD);
+    await userEvent.click(reviewButton()!);
+    await screen.findByText('미복습 오답이 없어요', {}, LOAD);
+    expect(counts()).toEqual({ posts: 2, events: 2 });
+  } finally {
+    client.clear();
+  }
+}, 15_000);
+
 it.each([false, true])(
   '복습 후 목록을 동기화하기 전에는 더 보기를 막는다 (첫 갱신 실패 %s)',
   async (failOnce) => {
@@ -206,7 +436,7 @@ it.each([false, true])(
       const url = new URL(String(input));
       if (url.pathname.endsWith('/review')) {
         notes.splice(49, 1);
-        return Response.json({ reviewed: true });
+        return savedReview();
       }
       const page = Number(url.searchParams.get('page'));
       pages.push(page);
