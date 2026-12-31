@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { trackScreen } from '../analytics/events.ts';
@@ -30,6 +30,14 @@ export function SettingsScreen(): JSX.Element {
   const exams = useExams(true);
   const corrections = useCorrections(true);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const mounted = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     trackScreen('settings');
@@ -181,6 +189,12 @@ export function SettingsScreen(): JSX.Element {
       {deleteOpen && (
         <DeleteAccountDialog
           onClose={() => setDeleteOpen(false)}
+          onDeleted={() => {
+            // 확인을 누르지 않고 뒤로 가도 삭제한 계정의 목표·기록이 남지 않게 한다.
+            if (mounted.current) client.clear();
+            // 처리 중에 이미 뒤로 갔으면 보고 있는 화면도 새 계정으로 다시 받는다.
+            else void client.resetQueries();
+          }}
           onDone={() => {
             setDeleteOpen(false);
             // 삭제한 계정의 목표·기록이 첫 화면에 남지 않게 한다.

@@ -26,10 +26,13 @@ const CONFIRM_PHRASE = '삭제';
 export function DeleteAccountDialog({
   onClose,
   onDone,
+  onDeleted,
 }: {
   onClose: () => void;
   /** 삭제가 끝난 뒤 첫 화면으로 보낸다. */
   onDone: () => void;
+  /** 삭제가 접수된 순간 부른다. 뒤로 가기로 이 창이 이미 사라졌어도 부른다. */
+  onDeleted?: () => void;
 }): JSX.Element {
   const [confirm, setConfirm] = useState('');
   const [pending, setPending] = useState(false);
@@ -50,6 +53,7 @@ export function DeleteAccountDialog({
       setJobId(result.jobId);
       // 삭제 요청이 접수되면 이 토큰은 더 이상 쓸 수 없다. 즉시 버린다.
       setAccessToken(null);
+      onDeleted?.();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught : caught);
     } finally {

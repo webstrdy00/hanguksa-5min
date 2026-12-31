@@ -17,6 +17,7 @@ import { trackScreen } from '../analytics/events.ts';
 import { ERA_LABELS } from '../api/types.ts';
 import { ExtraPracticeCta } from '../components/ExtraPracticeCta.tsx';
 import { practiceAction } from '../components/practice-action.ts';
+import { ResultNotificationCta } from '../components/ResultNotificationCta.tsx';
 import { ShareResultButton } from '../components/ShareResultButton.tsx';
 import {
   ActionButton,
@@ -394,9 +395,10 @@ export function ResultScreen({ kind = 'daily' }: { kind?: StudyKind }): JSX.Elem
                 </Section>
               )}
 
-              {/* 공유는 오늘 학습 결과에만 둔다. 추가 연습 결과에는 없다 (AGENTS §9 #22). */}
+              {/* 알림과 공유는 오늘 학습 결과에만 둔다. 추가 연습 결과에는 없다 (AGENTS §9 #22·#23). */}
               {!isPractice && (
                 <Section>
+                  <ResultNotificationCta />
                   <div style={{ marginTop: 20 }}>
                     <ShareResultButton streakDays={streakDays} />
                   </div>

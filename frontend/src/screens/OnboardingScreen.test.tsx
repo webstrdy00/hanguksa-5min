@@ -139,9 +139,9 @@ it('목표 변경은 지금 목표를 미리 골라 두고 바꾼 것만 저장�
   expect(await screen.findByRole('heading', { name: '목표를 바꿀 수 있어요' })).toBeTruthy();
   expect(screen.getByRole<HTMLInputElement>('radio', { name: /심화 2급/ }).checked).toBe(true);
   expect(screen.getByRole<HTMLInputElement>('radio', { name: /제82회 심화/ }).checked).toBe(true);
-  // 3급은 9급 공채 한국사 대체 기준이라는 것을 고를 때 바로 알 수 있다.
+  // 3급은 국가직·지방직 9급 한국사 대체 기준이라는 것을 고를 때 바로 알 수 있다.
   expect(
-    screen.getByRole('radio', { name: /심화 3급\s*9급 공채 한국사 대체 기준이에요/ }),
+    screen.getByRole('radio', { name: /심화 3급\s*국가직·지방직 9급 한국사 대체 기준이에요/ }),
   ).toBeTruthy();
 
   await userEvent.click(screen.getByRole('radio', { name: /심화 3급/ }));
@@ -169,22 +169,37 @@ it('만료된 목표는 회차를 미리 고르지 않고 다시 고르게 한�
 
 const LATER_OPTION = { name: /회차는 나중에 고를게요/ };
 
-it('첫 목표는 회차를 나중에 고르기로 하고 바로 시작할 수 있다 (§9 #20)', async () => {
+it('첫 목표는 회차를 나중에 고르기로 미리 골라 두어 급수만 고르면 시작한다 (§9 #20)', async () => {
   const patches: unknown[] = [];
   renderGoalChange({ targetGrade: null, exam: null, needsReselection: true }, (body) =>
     patches.push(body),
   );
 
-  await userEvent.click(await screen.findByRole('radio', { name: /심화 2급/ }));
-  // 회차를 어느 쪽으로도 고르지 않았으면 시작하지 않는다. 선택은 사용자 몫이다.
+  expect((await screen.findByRole<HTMLInputElement>('radio', LATER_OPTION)).checked).toBe(true);
+  // 급수는 필수라 미리 고르지 않는다.
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '바로 시작하기' }).disabled).toBe(
     true,
   );
-  await userEvent.click(screen.getByRole('radio', LATER_OPTION));
+  await userEvent.click(screen.getByRole('radio', { name: /심화 2급/ }));
   await userEvent.click(screen.getByRole('button', { name: '바로 시작하기' }));
 
   expect(await screen.findByRole('heading', { name: '테스트 홈' })).toBeTruthy();
   expect(patches).toEqual([{ targetGrade: 2, targetExamId: null }]);
+});
+
+it('첫 목표에서도 회차를 고르면 미리 고른 나중에 고르기 대신 그 회차를 저장한다', async () => {
+  const patches: unknown[] = [];
+  renderGoalChange({ targetGrade: null, exam: null, needsReselection: true }, (body) =>
+    patches.push(body),
+  );
+
+  await userEvent.click(await screen.findByRole('radio', { name: /제82회 심화/ }));
+  expect(screen.getByRole<HTMLInputElement>('radio', LATER_OPTION).checked).toBe(false);
+  await userEvent.click(screen.getByRole('radio', { name: /심화 2급/ }));
+  await userEvent.click(screen.getByRole('button', { name: '바로 시작하기' }));
+
+  expect(await screen.findByRole('heading', { name: '테스트 홈' })).toBeTruthy();
+  expect(patches).toEqual([{ targetGrade: 2, targetExamId: 'exam-2' }]);
 });
 
 it('만료된 목표도 회차를 비우고 급수만으로 이어 갈 수 있다', async () => {
