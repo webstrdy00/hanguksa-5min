@@ -5,12 +5,13 @@ import { StrictMode } from 'react';
 import { BrowserRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from '../App.tsx';
-import { setAccessToken } from '../api/client.ts';
+import { request, setAccessToken } from '../api/client.ts';
+import type { ExamsResponse } from '../api/types.ts';
 import { AuthProvider } from '../auth/AuthProvider.tsx';
 
 /**
  * 탈퇴 → 첫 화면 이동을 실제 라우터·인증·조회 캐시로 확인한다.
- * 서버만 MOCK 이다. 탈퇴하면 기존 토큰은 401 이 되고, 다시 bootstrap 하면 목표가 없는 새 계정이 나온다.
+ * 탈퇴 후 유효한 이전 토큰은 403, 만료·누락된 토큰은 401이다. 재가입 시 목표는 비어 있다.
  */
 
 vi.mock('@apps-in-toss/web-framework', () => ({
@@ -32,6 +33,11 @@ let requests: string[];
 /** 탈퇴 응답을 붙잡아 두고 싶을 때만 넣는다. */
 let deletionGate: Promise<void> | null;
 let refuseDeletion: boolean;
+let lostResponse: 'network' | 'invalid' | 'delayed' | null;
+let acceptLater: () => void;
+let expired: boolean;
+let goalResponse: Promise<void> | null;
+let examsFailure: 'forbidden' | 'malformed' | null;
 let client: QueryClient;
 
 function startServer(): void {
@@ -47,6 +53,13 @@ function startServer(): void {
       requests.push(`${method} ${path}`);
       return Response.json({ accessToken: `MOCK-${account}`, expiresIn: 1800 });
     }
+    if (account === 2 && headers.authorization === 'Bearer MOCK-1' && !expired) {
+      requests.push(`${method} ${path} 403`);
+      return Response.json(
+        { code: 'USER_DELETED', message: 'MOCK', retryable: false },
+        { status: 403 },
+      );
+    }
     if (headers.authorization !== `Bearer MOCK-${account}`) {
       requests.push(`${method} ${path} 401`);
       return Response.json(
@@ -59,13 +72,24 @@ function startServer(): void {
     if (method === 'DELETE') {
       if (deletionGate != null) await deletionGate;
       if (refuseDeletion) return new Response(null, { status: 503 });
-      account += 1;
-      targetGrade = null;
+      const accept = () => {
+        account += 1;
+        targetGrade = null;
+      };
+      if (lostResponse === 'delayed') {
+        acceptLater = accept;
+        throw new TypeError('MOCK disconnected before processing');
+      }
+      accept();
+      if (lostResponse === 'network') throw new TypeError('MOCK response lost');
+      if (lostResponse === 'invalid') return Response.json({}, { status: 202 });
       return Response.json({ jobId: 'MOCK-job' }, { status: 202 });
     }
     if (path === '/v1/profile/goal' && method === 'PATCH') {
       targetGrade = JSON.parse(String(init?.body)).targetGrade;
-      return Response.json({ goal: { targetGrade, exam: null, needsReselection: false } });
+      const goal = { targetGrade, exam: null, needsReselection: false };
+      if (goalResponse) await goalResponse;
+      return Response.json({ goal });
     }
     if (path === '/v1/study/today') {
       return Response.json({
@@ -82,6 +106,8 @@ function startServer(): void {
       });
     }
     if (path === '/v1/exams') {
+      if (examsFailure === 'forbidden') return new Response(null, { status: 403 });
+      if (examsFailure === 'malformed') return Response.json({});
       return Response.json({
         today: '2026-12-26',
         exams: [],
@@ -186,6 +212,10 @@ beforeEach(() => {
   requests = [];
   deletionGate = null;
   refuseDeletion = false;
+  lostResponse = null;
+  expired = false;
+  goalResponse = null;
+  examsFailure = null;
   startServer();
 });
 
@@ -276,4 +306,167 @@ it('뒤로 간 뒤 삭제가 거절되면 이전 계정과 목표를 유지하�
   expect(requests.filter((r) => r === 'POST /v1/auth/bootstrap')).toHaveLength(1);
   expect(requests.filter((r) => r === 'DELETE /v1/account')).toHaveLength(1);
   expect(document.body.textContent).toContain('목표 심화 2급');
+}, 40_000);
+
+it.each([
+  ['network', true],
+  ['network', false],
+  ['invalid', true],
+] as const)(
+  '탈퇴 응답이 불명확하면(%s, 토큰 만료 %s) 예전 결과로 돌아가도 학습·삭제를 다시 보내지 않는다',
+  async (lost, tokenExpired) => {
+    lostResponse = lost;
+    window.history.pushState({}, '', '/result');
+    await goFromHomeToSettings();
+    await submitDeletion();
+    await screen.findByRole('alert');
+    await goBack();
+    expired = tokenExpired;
+    await goBack();
+    expect(screen.getByRole('alert').textContent).toContain('삭제 요청');
+    expect(requests.filter((r) => r.startsWith('POST /v1/study/today'))).toEqual([]);
+    expect(requests.filter((r) => r === 'POST /v1/auth/bootstrap')).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole('button', { name: '확인' }));
+    await expectOnboarding();
+    await goBack();
+    await expectOnboarding();
+    expect(requests.filter((r) => r.startsWith('POST /v1/study/today'))).toEqual([]);
+    expect(requests.filter((r) => r.startsWith('DELETE'))).toHaveLength(1);
+    expect(requests.filter((r) => r.startsWith('PATCH'))).toEqual([]);
+  },
+  40_000,
+);
+
+it('탈퇴 전 목표 응답이 재가입 뒤 도착해도 옛 급수를 선택하거나 새 목표를 재조회하지 않는다', async () => {
+  let finish!: () => void;
+  goalResponse = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  open('/settings');
+  await userEvent.click(await screen.findByRole('button', { name: '목표 변경하기' }));
+  await userEvent.click(await screen.findByRole('radio', { name: /심화 3급/ }));
+  await userEvent.click(screen.getByRole('button', { name: '목표 저장하기' }));
+  await waitFor(() => expect(requests).toContain('PATCH /v1/profile/goal'));
+  await goBack();
+  await submitDeletion();
+  await userEvent.click(await screen.findByRole('button', { name: '확인' }));
+  await expectOnboarding();
+
+  const grade = () => client.getQueryData<ExamsResponse>(['exams'])?.goal.targetGrade;
+  const reads = () => requests.filter((r) => r === 'GET /v1/exams').length;
+  const before = reads();
+  expect(grade()).toBeNull();
+  // 잘못된 캐시 덮어쓰기가 뒤이은 재조회 성공으로 가려지지 않게 한다.
+  examsFailure = 'forbidden';
+  await act(async () => {
+    finish();
+    await goalResponse;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(grade()).toBeNull();
+  expect(reads()).toBe(before);
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: /심화 3급/ }).checked).toBe(false);
+  expect(requests.filter((r) => r.startsWith('PATCH'))).toHaveLength(1);
+}, 40_000);
+
+it('탈퇴 응답보다 먼저 도착한 이전 학습의 401도 재인증하거나 재전송하지 않는다', async () => {
+  let finishDelete!: () => void;
+  deletionGate = new Promise<void>((resolve) => {
+    finishDelete = resolve;
+  });
+  let finishStudy!: (response: Response) => void;
+  const delayed = new Promise<Response>((resolve) => {
+    finishStudy = resolve;
+  });
+  const server = globalThis.fetch;
+  let attempts = 0;
+  vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+    if (input.endsWith('/v1/study/today') && ++attempts === 1) return delayed;
+    return server(input, init);
+  });
+  open('/settings');
+  await screen.findByText('심화 2급 목표');
+  const previous = request('/v1/study/today', { method: 'POST' });
+  await submitDeletion();
+  await waitFor(() => expect(requests).toContain('DELETE /v1/account'));
+  finishStudy(new Response(null, { status: 401 }));
+  try {
+    await expect(previous).rejects.toMatchObject({ status: 401 });
+    expect(attempts).toBe(1);
+    expect(requests.filter((r) => r === 'POST /v1/auth/bootstrap')).toHaveLength(1);
+  } finally {
+    finishDelete();
+    await screen.findByText('삭제 요청을 접수했어요');
+  }
+}, 40_000);
+
+it.each(['forbidden', 'malformed'] as const)(
+  '탈퇴 확인 조회에 실패하면(%s) 이전 학습을 막고 조회 성공 후 기존 계정으로 돌아간다',
+  async (failure) => {
+    refuseDeletion = true;
+    window.history.pushState({}, '', '/result');
+    await goFromHomeToSettings();
+    await submitDeletion();
+    await screen.findByRole('alert');
+    examsFailure = failure;
+    await userEvent.click(screen.getByRole('button', { name: '확인' }));
+    const retry = { name: /다시 시도|새로고침/ };
+    await screen.findByRole('button', retry);
+    await goBack();
+    await goBack();
+    expect(requests.some((r) => r.startsWith('POST /v1/study/today'))).toBe(false);
+    examsFailure = null;
+    await userEvent.click(await screen.findByRole('button', retry));
+    await screen.findByRole('button', { name: '오늘 5문제 풀기' });
+    expect(document.body.textContent).toContain('목표 심화 2급');
+    expect(requests.filter((r) => r.startsWith('DELETE'))).toHaveLength(1);
+    expect(requests.filter((r) => r === 'POST /v1/auth/bootstrap')).toHaveLength(1);
+  },
+  40_000,
+);
+
+it('계정 확인 뒤 탈퇴가 늦게 접수돼도 이전 결과 요청을 새 토큰으로 재전송하지 않는다', async () => {
+  lostResponse = 'delayed';
+  window.history.pushState({}, '', '/result');
+  await goFromHomeToSettings();
+  await submitDeletion();
+  await screen.findByRole('alert');
+  await userEvent.click(screen.getByRole('button', { name: '확인' }));
+  await screen.findByRole('button', { name: '오늘 5문제 풀기' });
+  expect(document.body.textContent).toContain('목표 심화 2급');
+
+  // 첫 확인 GET까지는 원래 계정이 살아 있다. 그 뒤에야 매핑이 폐기된다.
+  acceptLater();
+  expired = true;
+  await goBack();
+  await goBack();
+  await waitFor(() =>
+    expect(requests.filter((r) => r === 'POST /v1/auth/bootstrap')).toHaveLength(2),
+  );
+  expect(requests.filter((r) => r.startsWith('POST /v1/study/today'))).toEqual([
+    'POST /v1/study/today 401',
+  ]);
+  await expectOnboarding();
+  expect(requests.filter((r) => r.startsWith('DELETE'))).toHaveLength(1);
+}, 40_000);
+
+it('탈퇴 확인 후 재시도한 삭제가 401이어도 재가입 계정으로 삭제 요청을 보내지 않는다', async () => {
+  lostResponse = 'delayed';
+  await goFromHomeToSettings();
+  await submitDeletion();
+  await screen.findByRole('alert');
+  await userEvent.click(screen.getByRole('button', { name: '확인' }));
+  await userEvent.click(await screen.findByRole('link', { name: '설정' }));
+  await screen.findByText('심화 2급 목표');
+  acceptLater();
+  expired = true;
+  lostResponse = null;
+  await submitDeletion();
+  await expectOnboarding();
+  expect(requests.filter((r) => r.startsWith('DELETE'))).toEqual([
+    'DELETE /v1/account',
+    'DELETE /v1/account 401',
+  ]);
+  expect(requests.some((r) => r.startsWith('POST /v1/study/today'))).toBe(false);
 }, 40_000);

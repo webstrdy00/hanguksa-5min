@@ -5,7 +5,7 @@ import type {
   UseMutationResult,
   UseQueryResult,
 } from '@tanstack/react-query';
-import { ApiError, request } from './client.ts';
+import { ApiError, getSessionGeneration, request } from './client.ts';
 import type { QueryClient } from '@tanstack/react-query';
 import type {
   AnswerResponse,
@@ -64,14 +64,18 @@ export function useUpdateGoal(): UseMutationResult<
   { goal: ExamsResponse['goal'] },
   unknown,
   // targetExamId: null 은 목표 회차를 비운다(회차는 나중에 고르기).
-  { targetGrade?: number; targetExamId?: string | null }
+  { targetGrade?: number; targetExamId?: string | null },
+  number
 > {
   const client = useQueryClient();
 
   return useMutation({
+    onMutate: getSessionGeneration,
     mutationFn: (body) =>
       request<{ goal: ExamsResponse['goal'] }>('/v1/profile/goal', { method: 'PATCH', body }),
-    onSuccess: ({ goal }) => {
+    onSuccess: ({ goal }, _body, generation) => {
+      // 캐시를 비워도 먼저 보낸 PATCH의 성공 콜백은 나중에 실행될 수 있다.
+      if (generation !== getSessionGeneration()) return;
       // 홈으로 이동하기 전에 서버가 확정한 목표를 반영한다.
       // 재조회만 시작하면 진입 라우트가 이전 목표를 보고 온보딩으로 되돌릴 수 있다.
       client.setQueryData<ExamsResponse>(queryKeys.exams, (previous) =>

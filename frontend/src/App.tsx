@@ -1,5 +1,7 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { ApiError, checkOnNextRenewal, ResponseFormatError, setAccessToken } from './api/client.ts';
 import { useExams } from './api/hooks.ts';
 import { useAuth } from './auth/context.ts';
 import {
@@ -55,10 +57,14 @@ function ScreenFallback(): JSX.Element {
 
 export default function App(): JSX.Element {
   const auth = useAuth();
+  const client = useQueryClient();
   const location = useLocation();
+  // 확인 직후 기존 계정이 살아 있어도 서버가 늦게 삭제를 확정할 수 있다.
+  // 화면 이동이나 재삭제 시도와 독립적으로 다음 인증 경계까지 보호한다.
+  const [watchRenewal, setWatchRenewal] = useState(false);
   const [deletion, setDeletion] = useState<{
     key: string | null;
-    phase: DeletionPhase;
+    phase: DeletionPhase | 'checking' | 'rechecking';
   } | null>(null);
 
   useEffect(() => {
@@ -68,8 +74,20 @@ export default function App(): JSX.Element {
     }
   }, [deletion, location.key]);
 
+  useEffect(() => {
+    if (!watchRenewal) return;
+    return checkOnNextRenewal(() => {
+      setWatchRenewal(false);
+      client.clear();
+      setDeletion({ key: null, phase: 'rechecking' });
+    });
+  }, [client, watchRenewal]);
+
   const handleDeletion = (phase: DeletionPhase): void => {
+    if (phase === 'accepted' || phase === 'uncertain') setWatchRenewal(false);
     setDeletion((current) => {
+      // 재삭제의 401이 갱신을 일으켰다면 그 오류로 계정 재확인을 해제하지 않는다.
+      if (phase === 'failed' && current?.phase === 'rechecking') return current;
       if (phase === 'pending') return { key: location.key, phase };
       // 설정 창이 열려 있으면 기존 창에서 오류와 재시도를 처리한다.
       if (phase === 'failed' && current?.key != null) return null;
@@ -97,6 +115,33 @@ export default function App(): JSX.Element {
         </Section>
         <UnofficialNotice />
       </Screen>
+    );
+  }
+
+  if (deletion?.phase === 'uncertain') {
+    return (
+      <Screen>
+        <Section>
+          <p role="alert">
+            삭제 요청이 접수됐는지 확인하지 못했어요. 계정 상태를 다시 확인해 주세요.
+          </p>
+          <ActionButton onClick={() => setDeletion({ key: null, phase: 'checking' })}>
+            확인
+          </ActionButton>
+        </Section>
+      </Screen>
+    );
+  }
+  if (deletion?.phase === 'checking' || deletion?.phase === 'rechecking') {
+    // 확인 중 뒤로 가도 결과 화면의 학습 시작 요청을 실행하지 않는다.
+    if (location.pathname !== '/') return <Navigate to="/" replace />;
+    return (
+      <CheckAccount
+        onResolved={(hasGoal) => {
+          setWatchRenewal(hasGoal && deletion.phase === 'checking');
+          setDeletion(hasGoal ? null : { key: null, phase: 'accepted' });
+        }}
+      />
     );
   }
 
@@ -144,6 +189,44 @@ export default function App(): JSX.Element {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>
+  );
+}
+
+/** 탈퇴 응답 유실 후에는 목표 조회만 허용한다. 실패한 조회로는 잠금을 풀지 않는다. */
+function CheckAccount({ onResolved }: { onResolved: (hasGoal: boolean) => void }): JSX.Element {
+  const exams = useExams(true, { retryOnMount: false });
+  const deleted =
+    exams.error instanceof ApiError &&
+    exams.error.status === 403 &&
+    exams.error.code === 'USER_DELETED';
+  const goal = exams.data?.goal;
+  const valid =
+    exams.isSuccess &&
+    Array.isArray(exams.data?.exams) &&
+    goal != null &&
+    (goal.targetGrade === null || [1, 2, 3].includes(goal.targetGrade)) &&
+    (goal.exam === null || typeof goal.exam?.id === 'string');
+  const hasGoal = goal?.targetGrade != null || goal?.exam != null;
+  useEffect(() => {
+    if (deleted) {
+      setAccessToken(null);
+      onResolved(false);
+    } else if (valid) {
+      onResolved(hasGoal);
+    }
+  }, [deleted, valid, hasGoal, onResolved]);
+
+  return (
+    <Screen>
+      {!exams.isPending && !valid && !deleted && !exams.isFetching ? (
+        <ErrorState
+          error={exams.error ?? new ResponseFormatError()}
+          onRetry={() => void exams.refetch()}
+        />
+      ) : (
+        <LoadingState label="계정 상태를 확인하고 있어요" />
+      )}
+    </Screen>
   );
 }
 
